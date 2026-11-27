@@ -1,0 +1,12 @@
+[
+  "A small delay in playback can make a synthesized voice feel less responsive.",
+  "Dr. Rivera measured 3.14 volts on the second pass.",
+  "Run the API with a read-only token, then retry the request.",
+  "The cache should return the same audio even when the reading speed changes.",
+  "A failure pauses playback at the current sentence.",
+  "The browser preserves the pitch when the listener changes the speed.",
+  "Nested bullet points and headings should stay in their original order.",
+  "If the connection drops, do we resume where we left off?",
+  "Every paragraph matters, including the last one.",
+  "Cache misses use local speech synthesis for a fresh WAV file."
+]

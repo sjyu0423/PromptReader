@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en" class="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Listening study</title>
+<style>
+  :root { color-scheme: dark; font: 16px/1.62 system-ui, sans-serif; background: #212121; color: #e8e8e8; }
+  :root.light { color-scheme: light; background: #f7f7f7; color: #282828; }
+  * { box-sizing: border-box; }
+  body { margin: 0; }
+  header { padding: .8rem clamp(1rem, 4vw, 4rem); border-bottom: 1px solid color-mix(in srgb,currentColor 13%,transparent); }
+  header span { opacity: .62; font-size: .85rem; }
+  main { width: min(45rem, 100%); margin: 3.25rem auto; padding: 0 1rem; }
+  article { margin-block: 1.45rem; }
+  h1 { font-size: 1.32rem; font-weight: 660; letter-spacing: -.023em; margin-bottom: .55rem; }
+  p { margin: .75rem 0; }
+  .question { margin-left: auto; width: max-content; max-width: 85%; padding: .55rem .9rem; border-radius: 1rem; background: color-mix(in srgb,currentColor 8%,transparent); }
+  [role="group"] { display: flex; gap: .2rem; align-items: center; }
+  .copy { width: 2rem; height: 2rem; padding: .42rem; border: 0; border-radius: .5rem; background: transparent; color: inherit; }
+  .copy svg { width: 100%; height: 100%; }
+  @media(min-width: 1000px) { main { margin-left: max(2rem, calc((100vw - 51rem) / 2 - 4rem)); width: min(36rem, 52vw); } }
+</style>
+</head>
+<body>
+  <header>Listening study <span> / Notes</span></header>
+  <main>
+    <p class="question">Why does caching make a reader feel faster?</p>
+    <article id="design-turn" data-turn="assistant" data-status="completed">
+      <div data-message-author-role="assistant" data-message-id="design-message">
+        <h1>Audio caching and playback</h1>
+        <p>A cached sentence can start immediately because the reader already has its audio. The playback speed can change independently of the voice that produced it. A sentence-level cache also makes short replays inexpensive.</p>
+        <p>Lookahead prepares the next clip while the current one plays. If the next clip is still loading, the reader waits on that sentence and resumes in order.</p>
+        <p>Keeping the original text alongside the audio makes it possible to highlight the current sentence without changing the conversation.</p>
+      </div>
+      <div role="group" aria-label="Response actions">
+        <button class="copy" type="button" aria-label="Copy" data-testid="copy-turn-action-button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 5H6a2 2 0 0 0-2 2v10"/></svg></button>
+      </div>
+    </article>
+  </main>
+</body>
+</html>

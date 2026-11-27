@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>ChatGPT rollout fixture</title></head>
+<body>
+<main aria-label="Conversation">
+  <div data-content-search-turn-key="sample-one">
+    <div data-content-search-unit-key="sample-one:0:user">
+      <h4 data-conversation-role="user">You said:</h4>
+      <div data-user-message-bubble="true">Unrelated prompt text.</div>
+      <button aria-label="Copy message">Copy</button>
+    </div>
+    <div data-talvt-turn-state="complete" id="rollout-complete">
+      <div data-spacing="normal">
+        <div>
+          <div data-content-search-unit-key="sample-one:0:assistant" data-chatgpt-search-unit-key="sample-one:0:assistant" data-chatgpt-search-message-ids="sample-one-response">
+            <h4 data-conversation-role="assistant">ChatGPT said:</h4>
+            <div data-response-body><div data-markdown-text-style="assistant-message">
+              <p>Completed rollout answer. This is the second sentence.</p>
+              <p>This is the final paragraph.</p>
+            </div></div>
+          </div>
+        </div>
+      </div>
+      <div class="turn-action-controls"><button aria-label="Copy">Copy</button><button aria-label="Read aloud">Listen</button></div>
+    </div>
+  </div>
+  <div data-content-search-turn-key="sample-two">
+    <div data-content-search-unit-key="sample-two:0:user"><h4 data-conversation-role="user">You said:</h4><p>Another unrelated prompt.</p></div>
+    <div data-talvt-turn-state="streaming" id="rollout-streaming">
+      <div data-chatgpt-search-unit-key="sample-two:0:assistant">
+        <h4 data-conversation-role="assistant">ChatGPT said:</h4>
+        <div data-response-body><p>The new rollout answer is still arriving.</p></div>
+      </div>
+      <div class="turn-action-controls"><button aria-label="Read aloud">Stale control during regeneration</button></div>
+    </div>
+  </div>
+</main>
+<form data-chatgpt-composer>
+  <div role="textbox" contenteditable="true" data-composer-markdown></div>
+  <div data-composer-trailing-controls>
+    <button type="button" aria-label="Stop" id="rollout-stop">Stop</button>
+    <button type="button" aria-label="Stop" style="display:none">Inactive duplicate</button>
+  </div>
+</form>
+</body>
+</html>

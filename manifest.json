@@ -1,0 +1,71 @@
+{
+  "manifest_version": 3,
+  "name": "PromptReader",
+  "description": "Read ChatGPT and YouTube transcripts aloud or control original YouTube playback.",
+  "version": "1.0.0",
+  "icons": {
+    "16": "public/brand/icon-16.png",
+    "32": "public/brand/icon-32.png",
+    "48": "public/brand/icon-48.png",
+    "128": "public/brand/icon-128.png"
+  },
+  "minimum_chrome_version": "123",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAuyQmPm7QhojpQ4XXT/vJmVCneA0NJEdSX35BQ0GYY3C7/+KCIeXFE8uJMtAAME4kdut2Mo4OU6OcoA7q+w8FOg9BeNKLRZOyyTRJmmpjgtdbX7z4FpodxnH5DD+CLq+4fW1yGCO7fd4uE+hw4njslYePP7Eza9WlJ60boKYht04kL5pcLfkw3DiicMrvfxq26EulD4C6mMa5CxsXpfmF4+yJ0lNH4FwBYM60oip3wmpqw9vTJy4W4V66l5lWcF8MQI3us+HP1AOKKYfjdViaJAZkzDiCxAi2WETmP0b3wc5n4YcCfiITDFhPST+kQq2l5CE/MQYAklZ9xv5pckp0EwIDAQAB",
+  "permissions": [
+    "contextMenus",
+    "offscreen",
+    "storage"
+  ],
+  "host_permissions": [
+    "http://127.0.0.1/*"
+  ],
+  "background": {
+    "service_worker": "extension/worker.js",
+    "type": "module"
+  },
+  "action": {
+    "default_title": "PromptReader · Open player",
+    "default_icon": {
+      "16": "public/brand/icon-16.png",
+      "32": "public/brand/icon-32.png"
+    }
+  },
+  "options_ui": {
+    "page": "extension/options.html",
+    "open_in_tab": true
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://chatgpt.com/*"
+      ],
+      "js": [
+        "extension/content/extraction.js",
+        "extension/content/auto-read.js",
+        "extension/content/shortcuts.js",
+        "public/core/timeline.js",
+        "extension/content/player.js",
+        "extension/content/content.js"
+      ],
+      "css": [
+        "extension/content/host.css"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": ["https://www.youtube.com/*"],
+      "js": [
+        "extension/content/shortcuts.js",
+        "public/core/timeline.js",
+        "extension/content/player.js",
+        "extension/youtube/transcript.js",
+        "extension/youtube/content.js"
+      ],
+      "css": ["extension/content/host.css"],
+      "run_at": "document_idle"
+    }
+  ],
+  "content_security_policy": {
+    "extension_pages": "script-src 'self'; object-src 'none'; connect-src 'self' http://127.0.0.1:4173; media-src 'self' blob:;"
+  }
+}

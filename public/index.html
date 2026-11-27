@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PromptReader</title>
+  <link rel="icon" type="image/png" href="/brand/icon-32.png">
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/core/timeline.js" defer></script>
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <main class="app">
+    <header class="masthead">
+      <div class="brand">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" aria-hidden="true"><path d="M5 11v3m4.5-6v9m4.5-13v16m4.5-12v8"/></svg>
+        <div><h1>PromptReader</h1><p>Listen faster. Think faster.</p></div>
+      </div>
+      <label class="theme-control">Theme <select id="theme">
+        <option value="dark">Dark</option><option value="light">Light</option><option value="auto">System</option>
+      </select></label>
+    </header>
+    <div class="workspace">
+      <section class="surface source-pane" aria-labelledby="source-title">
+        <h2 id="source-title"><label for="source">Source text</label></h2>
+        <textarea id="source" rows="10" placeholder="Paste text to read aloud…" spellcheck="false"></textarea>
+      </section>
+      <section class="surface reading-pane" aria-labelledby="reading-title">
+        <h2 id="reading-title">Reading view</h2>
+        <div id="reader" role="region" aria-label="Reading view" tabindex="0"></div>
+      </section>
+    </div>
+    <section class="surface console" aria-label="Speech and playback controls">
+      <div class="voice-config">
+        <label class="field">Provider <select id="provider">
+          <option value="macos-say-wav-v1">macOS · local</option>
+          <option value="kokoro-v1.0-fp16">Kokoro · local neural</option>
+        </select></label>
+        <label class="field">Voice <select id="voice" disabled></select></label>
+        <div class="controls voice-tools">
+          <input type="search" id="voice-search" aria-label="Search Kokoro voices" placeholder="Search voices" hidden>
+          <button id="voice-favorite" type="button" aria-label="Favorite voice" aria-pressed="false" hidden>☆</button>
+          <button id="voice-preview" type="button" hidden>Preview voice</button>
+        </div>
+      </div>
+      <div class="controls speed-row">
+        <label>Playback speed <select id="rate"></select></label>
+        <div id="speed-presets" role="group" aria-label="Playback speed presets"></div>
+        <button id="brain-rot" type="button" aria-pressed="false">Brain Rot Mode</button>
+      </div>
+      <div id="timeline"></div>
+      <div class="controls transport" aria-label="Playback">
+        <button id="play" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path id="play-shape" d="M8 5.5 19 12 8 18.5z"/></svg><span>Play</span></button>
+        <button id="stop" disabled>Stop</button>
+        <button id="previous-sentence" disabled>Previous sentence</button>
+        <button id="next-sentence" disabled>Next sentence</button>
+        <button id="previous-paragraph" disabled>Previous paragraph</button>
+        <button id="next-paragraph" disabled>Next paragraph</button>
+        <div class="controls" aria-label="Slow replay">
+          <button id="replay-sentence" disabled>Replay sentence at 1.5×</button>
+          <button id="replay-paragraph" disabled>Replay paragraph at 1.5×</button>
+        </div>
+      </div>
+      <p id="status" role="status"></p>
+      <p id="error" role="alert" hidden></p>
+      <button id="reload" hidden>Reload voices</button>
+    </section>
+  </main>
+</body>
+</html>

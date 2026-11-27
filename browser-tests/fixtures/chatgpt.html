@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Simulated ChatGPT conversation</title>
+<style>.not-visible { display: none; } article { padding: 8px; margin: 8px; } textarea { display:block; }</style>
+</head>
+<body>
+<main id="conversation">
+  <article data-turn="user" data-testid="conversation-turn-1"><p>Unrelated user prompt.</p></article>
+  <article id="rich" data-turn="assistant" data-testid="conversation-turn-2">
+    <div data-message-author-role="assistant" data-message-id="rich-message">
+      <div class="markdown">
+        <h2>Benchmark report</h2>
+        <p>Dr. Rivera measured 3.14 volts. Another sentence follows.</p>
+        <p>Formula <span class="katex"><span class="katex-mathml"><math><semantics><mrow><mi>duplicate math</mi></mrow><annotation encoding="application/x-tex">x^2 + y^2</annotation></semantics></math></span><span class="katex-html" aria-hidden="true">duplicate visual math</span></span> is inline.</p>
+        <ul><li>Alpha</li><li>Beta<ul><li>Nested bullet</li></ul></li></ul>
+        <ol start="3"><li>Third step</li><li value="8">Eighth step</li></ol>
+        <table><caption>Run results</caption><thead><tr><th>Name</th><th>Value</th></tr></thead><tbody><tr><td>Hz</td><td>2 | 3</td></tr><tr class="not-visible"><td>Hidden row</td></tr></tbody></table>
+        <pre data-language="js"><button>Copy code</button><code class="language-js">if (result) {
+  console.log("Keep indentation.");
+}</code></pre>
+        <div class="katex-display"><span class="katex"><math><semantics><annotation encoding="application/x-tex">E=mc^2</annotation></semantics></math></span></div>
+        <p hidden>Hidden secret paragraph.</p><p aria-hidden="true">Duplicate accessible layer.</p>
+        <p class="not-visible">Invisible CSS text.</p><nav>Unrelated navigation.</nav>
+        <p>Last line is meaningful.</p>
+      </div>
+    </div>
+    <button data-testid="copy-turn-action-button">Copy response</button>
+  </article>
+  <article id="latest" data-turn="assistant" data-testid="conversation-turn-3" data-status="completed">
+    <div data-message-author-role="assistant" data-message-id="latest-message"><p>Latest completed answer. Its second sentence.</p><p>Another paragraph ends here.</p></div>
+  </article>
+</main>
+<textarea id="composer" aria-label="Message"></textarea>
+</body>
+</html>
