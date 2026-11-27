@@ -15,13 +15,15 @@ export async function until(check, description, timeout = 9000) {
   throw new Error(`Timed out waiting for ${description}.`);
 }
 
-export async function startChrome(binary, profile, extension) {
+export async function startChrome(binary, profile, extension, { standardAutoplay = false, installThroughDevTools = false } = {}) {
   await rm(join(profile, 'DevToolsActivePort'), { force: true });
   const chrome = spawn(binary, ['--headless=new', '--mute-audio', '--no-first-run', '--no-default-browser-check',
-    '--autoplay-policy=no-user-gesture-required',
+    ...(!standardAutoplay ? ['--autoplay-policy=no-user-gesture-required'] : []),
     '--disable-background-networking', '--no-proxy-server', '--host-resolver-rules=MAP chatgpt.com ~NOTFOUND, MAP www.youtube.com ~NOTFOUND',
-    '--remote-debugging-port=0', `--user-data-dir=${profile}`,
-    `--disable-extensions-except=${extension}`, `--load-extension=${extension}`, 'about:blank']);
+    '--enable-unsafe-extension-debugging', `--user-data-dir=${profile}`,
+    ...(installThroughDevTools ? ['--remote-debugging-pipe'] : [
+      '--remote-debugging-port=0', `--disable-extensions-except=${extension}`, `--load-extension=${extension}`,
+    ]), 'about:blank'], installThroughDevTools ? { stdio: ['ignore', 'ignore', 'pipe', 'pipe', 'pipe'] } : undefined);
   let stderr = '';
   chrome.stderr.on('data', chunk => { stderr = (stderr + chunk).slice(-4000); });
   let ws;
@@ -38,30 +40,51 @@ export async function startChrome(binary, profile, extension) {
     }
   }
 
+  function receive(data) {
+    const message = JSON.parse(data);
+    const command = pending.get(message.id);
+    if (command) {
+      pending.delete(message.id);
+      if (message.error) command.reject(new Error(message.error.message));
+      else command.resolve(message.result);
+      return;
+    }
+    const listener = listeners.get(`${message.sessionId ?? ''}:${message.method}`);
+    if (listener) listener(message.params).catch(error => console.error(error));
+  }
+  function disconnect() {
+    for (const command of pending.values()) command.reject(new Error('Chrome disconnected.'));
+    pending.clear();
+  }
+
+  let transmit;
   try {
-    const devtools = await until(async () => {
-      if (chrome.exitCode !== null) throw new Error(stderr);
-      return readFile(join(profile, 'DevToolsActivePort'), 'utf8').catch(() => '');
-    }, 'Chrome for Testing to launch');
-    const [port, path] = devtools.trim().split('\n');
-    ws = new WebSocket(`ws://127.0.0.1:${port}${path}`);
-    await once(ws, 'open');
-    ws.addEventListener('message', ({ data }) => {
-      const message = JSON.parse(data);
-      const command = pending.get(message.id);
-      if (command) {
-        pending.delete(message.id);
-        if (message.error) command.reject(new Error(message.error.message));
-        else command.resolve(message.result);
-        return;
-      }
-      const listener = listeners.get(`${message.sessionId ?? ''}:${message.method}`);
-      if (listener) listener(message.params).catch(error => console.error(error));
-    });
-    ws.addEventListener('close', () => {
-      for (const command of pending.values()) command.reject(new Error('Chrome disconnected.'));
-      pending.clear();
-    });
+    if (installThroughDevTools) {
+      const input = chrome.stdio[3];
+      const output = chrome.stdio[4];
+      let buffer = '';
+      output.setEncoding('utf8');
+      output.on('data', chunk => {
+        const messages = (buffer + chunk).split('\0');
+        buffer = messages.pop();
+        for (const message of messages) receive(message);
+      });
+      output.on('close', disconnect);
+      input.on('error', disconnect);
+      transmit = data => input.write(data + '\0');
+      await send('Extensions.loadUnpacked', { path: extension });
+    } else {
+      const devtools = await until(async () => {
+        if (chrome.exitCode !== null) throw new Error(stderr);
+        return readFile(join(profile, 'DevToolsActivePort'), 'utf8').catch(() => '');
+      }, 'Chrome for Testing to launch');
+      const [port, path] = devtools.trim().split('\n');
+      ws = new WebSocket(`ws://127.0.0.1:${port}${path}`);
+      await once(ws, 'open');
+      ws.addEventListener('message', ({ data }) => receive(data));
+      ws.addEventListener('close', disconnect);
+      transmit = data => ws.send(data);
+    }
   } catch (error) {
     await close();
     throw new Error(`Could not run Chrome for Testing. ${stderr}`, { cause: error });
@@ -71,12 +94,16 @@ export async function startChrome(binary, profile, extension) {
     const id = ++nextId;
     return new Promise((resolve, reject) => {
       pending.set(id, { resolve, reject });
-      ws.send(JSON.stringify({ id, method, params, sessionId }));
+      transmit(JSON.stringify({ id, method, params, sessionId }));
     });
   }
 
   async function attach(targetId) {
     const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true });
+    return client(sessionId);
+  }
+
+  function client(sessionId) {
     const command = (method, params) => send(method, params, sessionId);
     return {
       command,
@@ -90,17 +117,17 @@ export async function startChrome(binary, profile, extension) {
   }
 
   async function find(url, description) {
+    const matches = typeof url === 'function' ? url : value => value === url;
     const target = await until(async () => {
       const { targetInfos } = await send('Target.getTargets');
-      return targetInfos.find(info => info.url === url);
+      return targetInfos.find(info => matches(info.url));
     }, description);
     return attach(target.targetId);
   }
 
-  async function page(url, fixture) {
+  async function page(url, fixture, options) {
     const { origin } = new URL(url);
-    const { targetId } = await send('Target.createTarget', { url: 'about:blank' });
-    const tab = await attach(targetId);
+    const tab = await extensionPage('about:blank', options);
     tab.on('Fetch.requestPaused', ({ requestId, request }) => {
       assert.equal(new URL(request.url).origin, origin);
       return tab.command('Fetch.fulfillRequest', {
@@ -116,26 +143,46 @@ export async function startChrome(binary, profile, extension) {
     return tab;
   }
 
-  async function extensionPage(url) {
-    const { targetId } = await send('Target.createTarget', { url });
-    return attach(targetId);
+  async function extensionPage(url, { toolbar = false } = {}) {
+    if (!toolbar) {
+      const { targetId } = await send('Target.createTarget', { url });
+      return attach(targetId);
+    }
+    const { targetId: tabId } = await send('Target.createTarget', { url, forTab: true });
+    const container = await attach(tabId);
+    let page;
+    container.on('Target.attachedToTarget', async ({ sessionId, targetInfo }) => {
+      if (targetInfo.type === 'page') page = { ...client(sessionId), tabId };
+    });
+    await container.command('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: false,
+      flatten: true, filter: [{ type: 'page' }] });
+    return until(() => page, 'page target for the browser tab');
   }
 
-  return { close, find, page, extensionPage };
+  async function triggerAction(tab, id) {
+    await tab.command('Page.bringToFront');
+    await send('Extensions.triggerAction', { id, targetId: tab.tabId });
+  }
+
+  return { close, find, page, extensionPage, triggerAction,
+    listExtensions: () => send('Extensions.getExtensions').then(result => result.extensions),
+    uninstallExtension: id => send('Extensions.uninstall', { id }),
+    processInfo: () => send('SystemInfo.getProcessInfo'),
+  };
 }
 
 function locate(selector, shadow) {
   return shadow
-    ? `document.querySelector('[data-promptreader="player"]')?.shadowRoot.querySelector(${JSON.stringify(selector)})`
+    ? `document.querySelector('[data-promptreader="${shadow === 'web' ? 'web-player' : 'player'}"]')?.shadowRoot.querySelector(${JSON.stringify(selector)})`
     : `document.querySelector(${JSON.stringify(selector)})`;
 }
 
-export async function click(tab, selector, { shadow = false } = {}) {
-  await tab.command('Page.bringToFront');
+export async function click(tab, selector, { shadow = false, bringToFront = true, scroll = true } = {}) {
+  if (bringToFront) await tab.command('Page.bringToFront');
   const target = await until(() => tab.evaluate(`(() => {
     const el = ${locate(selector, shadow)};
     if (!el || el.disabled) return;
-    el.scrollIntoView({ block: 'center' });
+    if (${scroll}) el.scrollIntoView({ block: 'center' });
     const rect = el.getBoundingClientRect();
     if (rect.width && rect.height) return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
   })()`), `clickable ${selector}`);
@@ -153,6 +200,6 @@ export async function key(tab, code, { alt = false, value = code, text } = {}) {
   await tab.command('Input.dispatchKeyEvent', { type: 'keyUp', ...details });
 }
 
-export function read(tab, id) {
-  return tab.evaluate(`${locate(`#${id}`, true)}?.textContent`);
+export function read(tab, id, shadow = true) {
+  return tab.evaluate(`${locate(`#${id}`, shadow)}?.textContent`);
 }

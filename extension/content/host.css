@@ -20,7 +20,7 @@
   background: color-mix(in srgb, currentColor 12%, transparent);
   border-color: color-mix(in srgb, currentColor 30%, transparent);
 }
-[data-promptreader="player"] {
+:is([data-promptreader="player"], [data-promptreader="web-player"]) {
   --pr-inset: clamp(.5rem, 2vw, 1rem);
   display: block;
   position: fixed;
@@ -30,10 +30,10 @@
   width: min(23.75rem, calc(100% - 2 * var(--pr-inset)));
   max-width: calc(100% - 2 * var(--pr-inset));
 }
-[data-promptreader="player"][data-compact] { width: max-content; }
-[data-promptreader="player"][hidden] { display: none; }
-[data-promptreader="player"][data-corner^="top"] { top: var(--pr-inset); bottom: auto; }
-[data-promptreader="player"][data-corner$="left"] { left: var(--pr-inset); right: auto; }
+:is([data-promptreader="player"], [data-promptreader="web-player"])[data-compact] { width: max-content; }
+:is([data-promptreader="player"], [data-promptreader="web-player"])[hidden] { display: none; }
+:is([data-promptreader="player"], [data-promptreader="web-player"])[data-corner^="top"] { top: var(--pr-inset); bottom: auto; }
+:is([data-promptreader="player"], [data-promptreader="web-player"])[data-corner$="left"] { left: var(--pr-inset); right: auto; }
 
 ::highlight(promptreader-current-sentence) {
   background-color: #8aabce42;

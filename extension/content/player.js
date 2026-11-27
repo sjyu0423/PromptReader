@@ -1,5 +1,5 @@
 /* global promptReaderTimeline */
-const promptReaderPlayer = (() => {
+var promptReaderPlayer = globalThis.promptReaderPlayer ?? (() => {
   const style = new CSSStyleSheet();
   style.replaceSync(`
     :host {
@@ -121,6 +121,7 @@ const promptReaderPlayer = (() => {
       border-radius: .625rem; background: var(--surface); border: 1px solid var(--line); }
     .presets button { padding: .15rem 0; min-height: 1.75rem; border-color: transparent; background: transparent; font-size: .75rem; }
     .presets button[aria-pressed="true"] { color: var(--on-action); background: var(--action); }
+    .webpage-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin: 0; font-size: .92rem; }
     .source-modes { flex-wrap: wrap; }
     .source-modes button[aria-pressed="true"] { color: var(--on-action); background: var(--action); }
     #brainRot { font-size: .75rem; }
@@ -208,7 +209,7 @@ const promptReaderPlayer = (() => {
     return element;
   }
 
-  function create(onAction, { youtube = false } = {}) {
+  function create(onAction, { youtube = false, webpage = false } = {}) {
     const host = node('div', { 'data-promptreader': 'player' });
     host.hidden = true;
     const shadow = host.attachShadow({ mode: 'open' });
@@ -222,7 +223,7 @@ const promptReaderPlayer = (() => {
       if (open) {
         settingsTitle.focus({ preventScroll: true });
         settings.scrollIntoView({ block: 'nearest' });
-        onAction('service-status');
+        if (!cacheSettings.hidden) onAction('service-status');
       } else settingsButton.focus();
     }
     function button(action, label, description = label, glyph, className = '') {
@@ -251,7 +252,8 @@ const promptReaderPlayer = (() => {
             onAction('voiceSettings', { use_speaker_boost: boost.checked,
               ...Object.fromEntries([...audioInputs].map(([id, input]) => [id, input.valueAsNumber])) });
           }
-        } else onAction(action);
+        } else if (action === 'browserFallback') onAction('provider', 'browser-tts');
+        else onAction(action);
       });
       controls.set(action, control);
       return control;
@@ -273,6 +275,16 @@ const promptReaderPlayer = (() => {
     const modes = node('div', { class: 'row source-modes', role: 'group', 'aria-label': 'YouTube playback mode' });
     const loadTranscript = youtube ? button('loadTranscript', 'Load YouTube transcript') : undefined;
     if (youtube) modes.append(button('originalVideo', 'Original Video'), button('transcriptReader', 'Transcript Reader'));
+    const webpageTitle = webpage && node('h2', { class: 'webpage-title' });
+    const webpageSource = webpage && node('p', { class: 'muted' });
+    const webpageOptions = webpage && node('div', { class: 'row source-modes', role: 'group', 'aria-label': 'Webpage reading mode' });
+    const webLabels = { selection: 'Selected text', article: 'Main article', page: 'Visible page' };
+    if (webpage) {
+      for (const [mode, title] of Object.entries(webLabels)) webpageOptions.append(button(mode, title, `Read ${title.toLowerCase()}`));
+      controls.get('selection').addEventListener('pointerdown', event => event.preventDefault());
+    }
+    const webCloud = webpage && button('allowCloud', 'Allow ElevenLabs on this page',
+      'Allow ElevenLabs to receive text from this page until you close the player');
     const transport = node('div', { class: 'transport', role: 'group', 'aria-label': 'Playback and navigation' });
     const transportCore = node('div', { class: 'transport-core' });
     const primaryControls = [
@@ -314,6 +326,7 @@ const promptReaderPlayer = (() => {
     onChange(automatic);
 
     const provider = select('provider', 'Speech provider');
+    provider.add(new Option('Browser TTS · no setup', 'browser-tts'));
     provider.add(new Option('macOS · local', 'macos-say-wav-v1'));
     provider.add(new Option('Kokoro · local neural', 'kokoro-v1.0-fp16'));
     provider.add(new Option('ElevenLabs', 'elevenlabs'));
@@ -331,10 +344,18 @@ const promptReaderPlayer = (() => {
     const freeFilter = label('Free API candidates only', freeOnly);
     freeFilter.prepend(freeOnly);
     const filteredVoice = node('p', { class: 'muted', id: 'filtered-voice' });
+    const voiceLanguage = select('voiceLanguage', 'Voice language');
+    const languageField = field('Language', voiceLanguage);
+    const networkConsent = checkbox('browserNetwork');
+    const networkLabel = label('Allow Chrome network voices to receive text from all reading sources', networkConsent);
+    networkLabel.prepend(networkConsent);
+    onChange(networkConsent);
+    const browserNote = node('p', { class: 'muted' },
+      'Local voices work offline. Network voices require permission and manual playback. Browser speech uses estimated time and sentence seeking. Speed is requested from the voice and may vary. Audio caching is unavailable.');
     const voiceResults = node('div', { class: 'voice-results', role: 'group', 'aria-label': 'Matching voices', hidden: '' });
     voiceFields.append(field('Provider', provider), field('Voice', voice), modelLabel);
     voiceRow.append(search, favorite, preview);
-    preferences.append(voiceFields, voiceRow, voiceResults, freeFilter, filteredVoice, disclosure);
+    preferences.append(voiceFields, languageField, voiceRow, voiceResults, freeFilter, filteredVoice, networkLabel, browserNote, disclosure);
     const transportPreferences = node('div', { class: 'speed-panel' });
     const speedHeading = node('div', { class: 'speed-heading' });
     const speedActions = node('div', { class: 'row utility' });
@@ -360,6 +381,7 @@ const promptReaderPlayer = (() => {
     let previewing = false;
     let voiceKey;
     let resultsKey;
+    let languageKey;
     const categories = { premade: 'Pre-made default', generated: 'Voice Design', cloned: 'Instant clone',
       professional: 'Professional clone', high_quality: 'Studio quality', famous: 'Famous', unknown: 'Unknown category' };
     const eligibility = { candidate: 'Free API candidate', restricted: 'Free API restricted', unknown: 'Free API eligibility unknown' };
@@ -369,7 +391,11 @@ const promptReaderPlayer = (() => {
       return item.library === 'community' ? `Community (Voice Library) · ${category}` : category;
     }
     const showFreeOnly = () => !freeFilter.hidden && freeOnly.checked;
-    const filteredInventory = () => showFreeOnly() ? inventory.filter(item => item.freeApi === 'candidate') : inventory;
+    const filteredInventory = () => inventory.filter(item =>
+      (!showFreeOnly() || item.freeApi === 'candidate') &&
+      (networkLabel.hidden || ((!item.network || networkConsent.checked) &&
+        (!voiceLanguage.value || voiceLanguage.value === item.language))));
+    const networkLabelFor = item => item.network ? 'Network' : 'Local';
     function searchVoices(query) {
       return filteredInventory().filter(item =>
         !query || `${item.name || item.id} ${item.language} ${item.description || ''} ${freeFilter.hidden ? '' : voiceCategory(item)}`.toLocaleLowerCase().includes(query))
@@ -382,7 +408,7 @@ const promptReaderPlayer = (() => {
       const searchKey = JSON.stringify(results.map(({ id, name, language }) => [id, name, language]));
       if (searchKey !== resultsKey) {
         voiceResults.replaceChildren(...results.map(item => {
-          const option = node('button', { type: 'button' }, [item.name || item.id, item.language].filter(Boolean).join(' · '));
+          const option = node('button', { type: 'button' }, [item.name || item.id, item.language, !networkLabel.hidden && networkLabelFor(item)].filter(Boolean).join(' · '));
           option.addEventListener('click', event => { if (event.isTrusted) chooseSearchResult(item.id); });
           return option;
         }));
@@ -390,13 +416,14 @@ const promptReaderPlayer = (() => {
         resultsKey = searchKey;
       }
       const selected = inventory.find(item => item.id === currentVoice);
-      const selectedIsFiltered = showFreeOnly() && selected && selected.freeApi !== 'candidate';
+      const selectedIsFiltered = selected && !filteredInventory().includes(selected);
       if (selected && !selectedIsFiltered && !matching.includes(selected)) matching.unshift(selected);
       const selectedIsVisible = Boolean(selected && !selectedIsFiltered);
       const empty = showFreeOnly() && inventory.length && !filteredInventory().length ? 'No Free API candidates' :
         matching.length ? 'Choose a voice' : query && inventory.length ? 'No matching voices' : fallback;
       const names = matching.map(item => [
         item.id, [`${favorites.includes(item.id) ? '★ ' : ''}${item.name || item.id}`, item.language,
+          ...(!networkLabel.hidden ? [networkLabelFor(item)] : []),
           ...(!freeFilter.hidden ? [voiceCategory(item), eligibility[item.freeApi] ?? eligibility.unknown] : [])].filter(Boolean).join(' · '),
       ]);
       const key = JSON.stringify([names, selectedIsVisible, empty]);
@@ -421,6 +448,7 @@ const promptReaderPlayer = (() => {
       write(filteredVoice, selectedIsFiltered ? `Current playback voice: ${selected.name || selected.id}. Choose a candidate to change it.` : '');
     }
     search.addEventListener('input', () => displayVoices('No voices available'));
+    voiceLanguage.addEventListener('change', () => displayVoices('No matching voices'));
     freeOnly.addEventListener('change', event => {
       if (event.isTrusted) displayVoices('No voices available');
     });
@@ -499,20 +527,22 @@ const promptReaderPlayer = (() => {
     const theme = select('theme', 'Player theme');
     theme.add(new Option('Dark', 'dark'));
     theme.add(new Option('Light', 'light'));
-    theme.add(new Option('Match ChatGPT', 'auto'));
+    theme.add(new Option(youtube ? 'Match YouTube' : 'Match ChatGPT', 'auto'));
     onChange(theme);
     const voiceSettingsLink = node('div', { class: 'settings-link' });
     voiceSettingsLink.append(button('voice-settings', 'Voice & provider', 'Go to voice and provider controls', undefined, 'quiet'));
     const paidSettings = settingsGroup('paid-settings', 'ElevenLabs usage & API',
       node('p', { class: 'muted' }, 'Store your API key in macOS Keychain as PromptReader ElevenLabs. Enable Text to Speech and Voices Read in ElevenLabs.'),
       settingsRow, preloadLabel, usage, limitsRow, paidActions);
+    const cacheSettings = settingsGroup('cache-settings', 'Audio cache', label('Persistent cache', cacheEnabled), cacheSize, cacheStatus, localActions);
+    const diagnosticSettings = settingsGroup('diagnostic-settings', 'Diagnostics', button('showDiagnostics', 'Show diagnostics'));
     settings.append(settingsTitle, voiceSettingsLink,
       settingsGroup('playback-settings', 'Playback preferences', label('Theme', theme),
         node('p', { class: 'muted' }, 'Slow replay plays at 1.5× before restoring your normal speed.')),
       settingsGroup('shortcut-settings', 'Keyboard shortcuts', button('options', 'Edit keyboard shortcuts')),
       settingsGroup('highlight-settings', 'Highlighting & scrolling', label('Scroll to current sentence', scroll)),
-      settingsGroup('cache-settings', 'Audio cache', label('Persistent cache', cacheEnabled), cacheSize, cacheStatus, localActions),
-      paidSettings, settingsGroup('diagnostic-settings', 'Diagnostics', button('showDiagnostics', 'Show diagnostics')));
+      cacheSettings, paidSettings, diagnosticSettings, button('providerStatus', 'Provider status & setup'));
+    if (youtube) voiceSettingsLink.after(button('youtubeOptions', 'YouTube preferences'));
     const status = node('p', { id: 'status', role: 'status' });
     const segment = node('p', { id: 'segment' });
     const timeline = promptReaderTimeline.create(shadow, (index, offset) => onAction('seek', { index, offset }));
@@ -524,7 +554,8 @@ const promptReaderPlayer = (() => {
     readingCard.append(readingMeta, segment, timeline.element);
     const error = node('p', { id: 'error', role: 'alert' });
     const noticeActions = node('div', { class: 'row notice-actions' });
-    noticeActions.append(button('approve', 'Approve & resume'), button('retry', 'Retry connection'));
+    noticeActions.append(button('approve', 'Approve & resume'), button('retry', 'Retry connection'),
+      button('browserFallback', 'Use Browser TTS'), button('reconnect', 'Reconnect service'));
     const secondary = node('div', { class: 'row utility' });
     const statusLine = node('div', { class: 'status-line' });
     const dot = node('span', { class: 'dot', 'aria-hidden': 'true' });
@@ -538,6 +569,10 @@ const promptReaderPlayer = (() => {
     main.append(preferences, readingCard, transport, replay, transportPreferences,
       error, noticeActions, secondary, settings, diagnosticDetails);
     if (youtube) main.prepend(modes, loadTranscript);
+    if (webpage) {
+      main.prepend(webpageTitle, webpageSource, webpageOptions, webCloud);
+      automaticLabel.hidden = true;
+    }
     region.append(header, main);
     shadow.append(region);
 
@@ -550,7 +585,7 @@ const promptReaderPlayer = (() => {
     let renderedVoiceSettings;
     function render({ visible, state = {}, timeline: source, connection, connectionError, notice, minimized, corner, selectedVoice,
       voices = [], hasSession, diagnostic, counts = {}, latestError, synthesisError, voiceError, probing, autoRead,
-      reader = {}, service, videoMode, gettingTranscript }) {
+      reader = {}, service, videoMode, gettingTranscript, webpageInfo, cloudBlocked }) {
       host.hidden = !visible;
       host.dataset.corner = corner;
       host.toggleAttribute('data-compact', minimized);
@@ -570,7 +605,7 @@ const promptReaderPlayer = (() => {
       const isPlaying = state.status === 'playing' || state.status === 'loading';
       const play = controls.get('toggle');
       const label = original ? isPlaying ? 'Pause' : 'Play' : !count
-        ? youtube ? 'Play transcript' : hasSession && !state.previewOnly ? 'Retry' : 'Read latest' :
+        ? youtube ? 'Play transcript' : webpage ? 'Read main article' : hasSession && !state.previewOnly ? 'Retry' : 'Read latest' :
         isPlaying || (connection === 'connecting' && state.awaitingPlayback) ? 'Pause' :
         state.status === 'error' ? 'Retry' : state.status === 'paused' ? 'Resume' : 'Play';
       write(play, label);
@@ -608,12 +643,38 @@ const promptReaderPlayer = (() => {
           if (original) control.disabled = !count || disabled;
         }
       }
-      const connectionFailed = connection === 'offline' || connection === 'no-voices';
+      if (webpage) {
+        write(webpageTitle, webpageInfo.title);
+        write(webpageSource, [webpageInfo.source, webLabels[webpageInfo.mode]].filter(Boolean).join(' · '));
+        for (const mode of Object.keys(webLabels)) {
+          const control = controls.get(mode);
+          control.setAttribute('aria-pressed', String(mode === webpageInfo.mode));
+          control.disabled = !reader.provider;
+        }
+        webCloud.hidden = !cloudBlocked;
+        play.disabled = Boolean(cloudBlocked || !reader.provider);
+      }
+      const connectionFailed = ['offline', 'no-voices', 'incompatible', 'model-unavailable'].includes(connection);
       controls.get('retry').hidden = original || !connectionFailed || state.status === 'error';
       controls.get('retry').disabled = probing;
       const paid = reader.provider === 'elevenlabs';
+      const browser = reader.provider === 'browser-tts';
+      controls.get('reconnect').hidden = original || browser || paid || connection !== 'offline';
+      controls.get('browserFallback').hidden = original || browser || paid || !connectionFailed;
+      languageField.hidden = browserNote.hidden = networkLabel.hidden = !browser;
+      networkConsent.checked = reader.browserNetwork === true;
+      if (browser) {
+        const languages = [...new Set(voices.filter(item => !item.network || networkConsent.checked).map(item => item.language))].filter(Boolean).sort();
+        const key = JSON.stringify(languages);
+        if (key !== languageKey) {
+          const previous = voiceLanguage.value;
+          voiceLanguage.replaceChildren(new Option('All languages', ''), ...languages.map(lang => new Option(lang, lang)));
+          if (languages.includes(previous)) voiceLanguage.value = previous;
+          languageKey = key;
+        }
+      }
       const kokoro = reader.provider === 'kokoro-v1.0-fp16';
-      provider.value = reader.provider ?? 'macos-say-wav-v1';
+      provider.value = reader.provider ?? 'browser-tts';
       provider.disabled = !reader.provider;
       if (!model.options.length && reader.models) {
         for (const [id, name] of Object.entries(reader.models)) model.add(new Option(name, id));
@@ -626,7 +687,8 @@ const promptReaderPlayer = (() => {
       currentVoice = selectedVoice ?? '';
       favorites = reader.favorites?.[reader.provider] ?? [];
       previewing = state.previewing;
-      displayVoices(connectionFailed ? 'No voices available' : 'Checking voices…');
+      const voicePlaceholder = webpage && !connection ? 'Play or check service to load voices' : 'Checking voices…';
+      displayVoices(connectionFailed ? 'No voices available' : voicePlaceholder);
       write(preview, state.previewing ? 'Stop preview' : paid ? 'Preview voice · may use credits' : 'Preview voice');
       preview.setAttribute('aria-label', paid ? 'Preview voice, may use credits' : 'Preview voice');
       const normal = String(state.normalRate ?? 2);
@@ -647,10 +709,13 @@ const promptReaderPlayer = (() => {
       brainRot.setAttribute('aria-pressed', String(boosted));
       brainRot.title = boosted ? `Return to ${previousRate}×` : 'Brain Rot Mode (4×)';
       automatic.checked = autoRead === true;
-      automatic.disabled = autoRead === undefined;
+      automatic.disabled = autoRead === undefined || (browser && (selectedVoice || reader.voice)?.startsWith('network:'));
+      if (automatic.disabled) automatic.checked = false;
       controls.get('approve').hidden = !state.needsApproval;
       scroll.checked = reader.autoScroll === true;
-      paidSettings.hidden = !paid;
+      paidSettings.hidden = !paid || original;
+      cacheSettings.hidden = original || browser;
+      diagnosticSettings.hidden = diagnosticsButton.hidden = original;
       preload.checked = reader.preloadPaid === true;
       const v3 = reader.model === 'eleven_v3';
       boostLabel.hidden = v3;
@@ -681,35 +746,38 @@ const promptReaderPlayer = (() => {
       write(cacheStatus, cache ? `Cache ${service.limits.cacheEnabled ? 'on' : 'off'} · ${cache.entries} entries · ` +
         `${(cache.bytes / 1048576).toFixed(1)} MiB · ${cache.hits} disk hits` : '');
       const phase = { idle: 'Ready', loading: 'Buffering', playing: 'Playing', paused: 'Paused', error: 'Paused', ended: 'Complete' };
-      const link = { connected: 'Local service connected', connecting: 'Connecting to local service',
-        offline: 'Local service unavailable', 'no-voices': 'Local service connected · No voices available' };
+      const link = browser ? { connected: 'Browser voices ready', connecting: 'Checking browser voices',
+        offline: 'Browser speech unavailable', 'no-voices': 'No eligible browser voices' } : { connected: 'Local service connected', connecting: 'Connecting to local service',
+        offline: 'Local service unavailable', incompatible: 'Local service needs attention',
+        'model-unavailable': 'Kokoro model not installed', 'no-voices': 'Local service connected · No voices available' };
       const kokoroState = probing || connection === 'connecting' ? 'Checking installation and loading the Kokoro model…'
-        : connection === 'connected' ? 'Kokoro model ready · offline' : 'Kokoro unavailable';
+        : connection === 'connected' ? 'Kokoro model ready · offline' :
+          connection === 'model-unavailable' ? 'Local service connected · Kokoro model not installed' : link[connection] ?? 'Kokoro unavailable';
       const serviceLabel = kokoro ? kokoroState : link[connection] ?? '';
       dot.dataset.phase = state.status === 'error' || connectionFailed ? 'error' : state.status ?? 'idle';
       write(status, original ? (notice || `${phase[state.status]} · ${state.rate}×`) : count
-        ? `${phase[state.status]} · ${state.rate}× · Segment ${state.index + 1}/${count} · Paragraph ${state.paragraph + 1}/${state.paragraphCount}\n${serviceLabel}`
+        ? `${phase[state.status]} · ${state.rate}× · Segment ${state.index + 1}/${count} · Paragraph ${state.paragraph + 1}/${state.paragraphCount}\n${serviceLabel}${webpage && notice ? '\n' + notice : ''}`
         : [notice || 'Choose a completed response to read.', serviceLabel].filter(Boolean).join('\n'));
       disclosure.textContent = paid && state.estimate
         ? `ElevenLabs receives the text. Estimate: up to ${state.estimate} credits if uncached.` +
           (state.cacheResult === 'hit' ? ' Last audio was a disk cache hit.' : '')
-        : 'ElevenLabs receives the text being read and may use credits.' + (youtube ? '' : ' Auto-read is opt-in for ElevenLabs.');
+        : 'ElevenLabs receives the text being read and may use credits.' + (youtube || webpage ? '' : ' Auto-read is opt-in for ElevenLabs.');
       write(segment, state.segment ?? '');
       timeline.update(state, source, time, visible && !minimized);
       const message = state.error || connectionError || (state.needsApproval
-        ? 'This response exceeds your confirmation threshold. Approve & resume or select macOS speech.' : count ? notice : '');
+        ? 'This response exceeds your confirmation threshold. Approve & resume or select macOS speech.' : count && !webpage ? notice : '');
       write(error, message);
       error.hidden = !message;
-      noticeActions.hidden = controls.get('approve').hidden && controls.get('retry').hidden;
-      const newlyOpened = diagnostic && diagnosticDetails.hidden;
-      diagnosticDetails.hidden = !diagnostic;
+      noticeActions.hidden = controls.get('approve').hidden && controls.get('retry').hidden && controls.get('browserFallback').hidden && controls.get('reconnect').hidden;
+      const newlyOpened = !original && diagnostic && diagnosticDetails.hidden;
+      diagnosticDetails.hidden = original || !diagnostic;
       if (newlyOpened && !minimized) diagnosticDetails.scrollIntoView({ block: 'nearest' });
       controls.get('diagnostics').setAttribute('aria-expanded', String(diagnostic));
       controls.get('checkService').disabled = probing;
       write(diagnosticOutput, [
         `Service: ${probing ? 'Checking' : link[connection] ?? 'Not checked'}`,
         ...(kokoro ? [kokoroState] : []),
-        ...(youtube ? [] : [
+        ...(youtube || webpage ? [] : [
           `Detected assistant responses: ${counts.detected}`,
           `Completed responses: ${counts.completed}`,
           `Streaming responses: ${counts.streaming}`,
@@ -727,5 +795,16 @@ const promptReaderPlayer = (() => {
     return { host, render, advancedOpen: () => !settings.hidden };
   }
 
-  return { create, icon };
+  function watchRecovery(isOffline, reconnect) {
+    let nextCheck = 0;
+    function wake() {
+      if (document.visibilityState === 'hidden' || !isOffline() || Date.now() < nextCheck) return;
+      nextCheck = Date.now() + 30_000;
+      reconnect();
+    }
+    for (const event of ['online', 'focus', 'pageshow']) window.addEventListener(event, wake);
+    document.addEventListener('visibilitychange', wake);
+  }
+
+  return { create, icon, watchRecovery };
 })();

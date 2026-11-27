@@ -1,3 +1,4 @@
+export const BROWSER = 'browser-tts';
 export const MACOS = 'macos-say-wav-v1';
 export const ELEVEN = 'elevenlabs';
 export const KOKORO = 'kokoro-v1.0-fp16';
@@ -11,7 +12,7 @@ export const PREVIEW_TEXT = 'A clear voice makes the journey easier as we follow
 export const VOICE_SETTINGS = { stability: 0.5, similarity_boost: 0.75, style: 0, use_speaker_boost: true };
 
 export const providerId = value => [KOKORO, ELEVEN].includes(value) ? value : MACOS;
-export const voicePreferenceKey = provider => provider === KOKORO ? 'kokoroVoice' : provider === ELEVEN ? 'elevenVoice' : 'voice';
+export const voicePreferenceKey = provider => provider === BROWSER ? 'browserVoice' : provider === KOKORO ? 'kokoroVoice' : provider === ELEVEN ? 'elevenVoice' : 'voice';
 export const modelId = value => Object.hasOwn(MODELS, value) ? value : DEFAULT_MODEL;
 
 export function voiceSettings(model, value) {

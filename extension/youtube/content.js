@@ -2,11 +2,12 @@
 (() => {
   const captions = promptReaderYouTubeTranscript;
   const player = promptReaderPlayer.create(action, { youtube: true });
-  document.documentElement.append(player.host);
-  const send = message => chrome.runtime.sendMessage({ target: 'worker', ...message });
+  const send = message => chrome.runtime.sendMessage({
+    target: 'worker', source: 'youtube', video: watchId, ...message,
+  });
   const mediaEvents = ['loadedmetadata', 'durationchange', 'playing', 'play', 'pause',
     'waiting', 'timeupdate', 'seeking', 'seeked', 'ratechange', 'ended', 'emptied'];
-  const preferences = new Set(['provider', 'model', 'voiceSettings', 'favorite', 'autoScroll', 'preloadPaid', 'rate', 'brainRot', 'theme']);
+  const preferences = new Set(['provider', 'model', 'voiceSettings', 'browserNetwork', 'favorite', 'autoScroll', 'preloadPaid', 'rate', 'brainRot', 'theme']);
   const resumeCommands = new Set(['seek', 'toggle', 'retry', 'previousSentence', 'nextSentence',
     'previousParagraph', 'nextParagraph', 'replaySentence', 'replayParagraph']);
   const skip = { previousSentence: -5, nextSentence: 5, previousParagraph: -15, nextParagraph: 15,
@@ -14,8 +15,15 @@
   const corners = ['bottom-right', 'bottom-left', 'top-left', 'top-right'];
   let visible = false;
   let watchId;
+  let dismissedVideo;
+  let dismissalChanged = false;
+  let manuallyOpened = false;
+  let suspended = false;
+  let youtubeSpeed = { rate: 1, brainRotPreviousRate: null };
+  let youtubeCorner = corners[0];
   let mode = 'originalVideo';
   let video;
+  let moviePlayer;
   let videoModel;
   let videoRevision = 0;
   let lastAd = false;
@@ -55,13 +63,21 @@
       !video.closest('#movie_player')?.classList.contains('ytp-live') ? video.duration : 0;
   }
 
+  function effectiveSettings() {
+    return { ...settings,
+      ...(settings.youtube?.rememberRate === false && youtubeSpeed),
+      corner: settings.youtube?.rememberCorner === false ? youtubeCorner : settings.corner ?? corners[0],
+    };
+  }
+
   function render() {
+    const reader = effectiveSettings();
     const original = mode === 'originalVideo';
     const duration = videoDuration();
     if (duration !== videoModel?.videoDuration) {
       videoModel = duration ? { videoDuration: duration, segments: [[0, 0, duration]], text: '' } : undefined;
     }
-    const normalRate = settings.rate ?? 2;
+    const normalRate = reader.rate ?? 2;
     const usable = Boolean(video && !isAd());
     const state = original ? {
       videoReady: usable, count: duration ? 1 : 0, index: 0, paragraph: 0, paragraphCount: 1,
@@ -73,13 +89,13 @@
     const notice = original ? (isAd() ? 'Controls are available after the ad.' : !video ? 'Waiting for the YouTube video…' :
       !duration ? 'Seeking is available for videos with a fixed duration.' : '') :
       gettingTranscript ? 'Opening the YouTube transcript…' : narrationModel ? '' :
-        error || 'Open the video description and select Show transcript if captions are available.';
+        error || 'Load captions when you are ready to use the speech reader.';
     player.host.dataset.theme = settings.theme === 'auto' ? (document.documentElement.hasAttribute('dark') ? 'dark' : 'light') :
       settings.theme ?? 'dark';
     player.render({
-      visible: visible && Boolean(watchId), minimized: settings.minimized, corner: settings.corner ?? corners[0],
+      visible: visible && Boolean(watchId), minimized: reader.minimized, corner: reader.corner,
       videoMode: mode, gettingTranscript,
-      state, timeline: original ? videoModel : narrationModel, reader: settings, hasSession: Boolean(session),
+      state, timeline: original ? videoModel : narrationModel, reader, hasSession: Boolean(session),
       connection: original ? undefined : connection, connectionError: original ? error : connectionError || error,
       selectedVoice, voices, voiceError, synthesisError, service, diagnostic: diagnostics,
       latestError: error || narration.error || connectionError,
@@ -100,9 +116,10 @@
   }
 
   function applyRate() {
-    if (visible && mode === 'originalVideo' && video && !isAd() && settings.rate) {
+    const rate = effectiveSettings().rate;
+    if (visible && mode === 'originalVideo' && video && !isAd() && rate) {
       video.preservesPitch = true;
-      video.playbackRate = settings.rate;
+      if (video.playbackRate !== rate) video.playbackRate = rate;
     }
   }
 
@@ -137,7 +154,9 @@
   function onMedia(event) {
     if (!visible || event.target !== video || watchPage() !== watchId) return;
     if (mode === 'transcriptReader') {
-      if (event.type === 'play' && !video.paused && !isAd()) switchMode('originalVideo');
+      if (event.type === 'play' && !video.paused && !isAd() && (gettingTranscript || narrationModel)) {
+        switchMode('originalVideo');
+      }
       if (event.type === 'seeked' && !isAd()) {
         const ownSeek = scriptSeek !== undefined && Math.abs(video.currentTime - scriptSeek) < .2;
         scriptSeek = undefined;
@@ -145,33 +164,31 @@
       }
       return;
     }
-    if (['loadedmetadata', 'play'].includes(event.type)) applyRate();
+    if (event.type === 'loadedmetadata') applyRate();
     render();
   }
 
+  function attachMedia(next) {
+    if (next === video) return;
+    for (const type of mediaEvents) video?.removeEventListener(type, onMedia);
+    video = next;
+    for (const type of mediaEvents) video?.addEventListener(type, onMedia);
+    ++videoRevision;
+    applyRate();
+  }
+
   function scan() {
-    const id = watchPage();
-    if (watchId !== id) {
-      if (watchId) staleRows = new Map(captions.rows(document).map(row => [row, row.textContent]));
-      watchId = id;
-      ++loadTicket;
-      gettingTranscript = false;
-      closeNarration();
-      mode = 'originalVideo';
-      error = connectionError = '';
-      scriptSeek = undefined;
-      ++videoRevision;
-    }
+    if (!visible || suspended) return;
+    if (watchPage() !== watchId) return routeChanged();
     const watch = document.querySelector('ytd-watch-flexy[video-id]');
-    const currentWatch = !watch || watch.getAttribute('video-id') === id;
-    const next = visible && id && currentWatch ? document.querySelector('#movie_player video.html5-main-video, #movie_player video') : null;
-    if (next !== video) {
-      for (const type of mediaEvents) video?.removeEventListener(type, onMedia);
-      video = next;
-      for (const type of mediaEvents) video?.addEventListener(type, onMedia);
-      ++videoRevision;
-      applyRate();
+    const currentWatch = !watch || watch.getAttribute('video-id') === watchId;
+    const nextPlayer = currentWatch ? document.querySelector('#movie_player') : null;
+    if (nextPlayer !== moviePlayer) {
+      adObserver.disconnect();
+      moviePlayer = nextPlayer;
+      if (moviePlayer) adObserver.observe(moviePlayer, { attributes: true, attributeFilter: ['class'] });
     }
+    attachMedia(moviePlayer?.querySelector('video.html5-main-video') ?? moviePlayer?.querySelector('video') ?? null);
     const ad = isAd();
     if (ad !== lastAd) {
       lastAd = ad;
@@ -181,7 +198,7 @@
         if (mode === 'transcriptReader') { cueIndex = undefined; alignVideo(); }
       }
     }
-    if (visible) render();
+    render();
   }
 
   function scheduleScan() {
@@ -189,37 +206,84 @@
     frame = requestAnimationFrame(() => { frame = undefined; scan(); });
   }
 
-  const watchedMedia = '#movie_player, video.html5-main-video, ytd-watch-flexy';
-  function changesMedia(record) {
-    if (record.type === 'attributes') {
-      return ['video-id', 'dark'].includes(record.attributeName) || record.target.id === 'movie_player';
-    }
-    const selector = record.target.closest?.('#movie_player') ? `${watchedMedia}, video` : watchedMedia;
-    return [...record.addedNodes, ...record.removedNodes].some(node => node.nodeType === Node.ELEMENT_NODE &&
-      (node.matches(selector) || node.querySelector(selector)));
-  }
+  const watchedMedia = '#movie_player, video, ytd-watch-flexy';
   const observer = new MutationObserver(records => {
-    if (records.some(changesMedia)) scheduleScan();
+    if (records.some(record => record.type === 'attributes' ||
+        [...record.addedNodes, ...record.removedNodes].some(node => node.nodeType === Node.ELEMENT_NODE &&
+          (node.matches(watchedMedia) || node.querySelector(watchedMedia))))) scheduleScan();
   });
+  const adObserver = new MutationObserver(scheduleScan);
+
+  function showPanel() {
+    if (!watchId || !settings.youtube || visible || suspended) return;
+    visible = true;
+    mode = settings.youtube.defaultMode;
+    if (!player.host.isConnected) document.documentElement.append(player.host);
+    observer.observe(document.documentElement, { subtree: true, childList: true, attributes: true,
+      attributeFilter: ['dark', 'video-id'] });
+    scan();
+  }
+
+  function hidePanel() {
+    visible = false;
+    observer.disconnect();
+    adObserver.disconnect();
+    if (frame !== undefined) cancelAnimationFrame(frame);
+    frame = undefined;
+    moviePlayer = null;
+    attachMedia(null);
+    lastAd = false;
+    ++loadTicket;
+    gettingTranscript = false;
+    closeNarration();
+    error = connectionError = '';
+    connection = voiceError = synthesisError = service = selectedVoice = undefined;
+    voices = [];
+    diagnostics = false;
+    scriptSeek = undefined;
+    render();
+  }
+
   async function refreshSettings() {
+    if (!watchId || suspended) return;
     const ticket = ++settingsTicket;
+    const id = watchId;
     const result = await send({ type: 'settings' });
-    if (result?.settings && ticket === settingsTicket) {
-      if (settings.rate !== result.settings.rate) {
-        settings = result.settings;
-        applyRate();
-      } else settings = result.settings;
-      render();
+    if (!result?.settings || ticket !== settingsTicket || id !== watchId || suspended) return;
+    if (!dismissalChanged) dismissedVideo = result.dismissedVideo;
+    const before = effectiveSettings();
+    if (visible && settings.youtube?.rememberRate && !result.settings.youtube.rememberRate) {
+      youtubeSpeed = { rate: before.rate, brainRotPreviousRate: before.brainRotPreviousRate };
     }
+    if (visible && settings.youtube?.rememberCorner && !result.settings.youtube.rememberCorner) youtubeCorner = before.corner;
+    settings = result.settings;
+    if (manuallyOpened || (settings.youtube.autoOpen && dismissedVideo !== id)) showPanel();
+    if (before.rate !== effectiveSettings().rate) applyRate();
+    if (visible) render();
+  }
+
+  function routeChanged() {
+    if (suspended) return;
+    const id = watchPage();
+    if (watchId === id) return scheduleScan();
+    if (id && watchId) staleRows = new Map(captions.rows(document).map(row => [row, row.textContent]));
+    else if (!id) staleRows.clear();
+    hidePanel();
+    watchId = id;
+    dismissalChanged = manuallyOpened = false;
+    youtubeSpeed = { rate: 1, brainRotPreviousRate: null };
+    youtubeCorner = corners[0];
+    refreshSettings().catch(() => {});
   }
 
   function openPanel() {
-    if (!watchPage()) return;
-    visible = true;
-    observer.observe(document.documentElement, { subtree: true, childList: true, attributes: true,
-      attributeFilter: ['class', 'dark', 'video-id'] });
-    scan();
-    refreshSettings().catch(showError);
+    routeChanged();
+    if (!watchId) return;
+    dismissedVideo = undefined;
+    dismissalChanged = manuallyOpened = true;
+    send({ type: 'youtube-dismiss', video: watchId, dismissed: false }).catch(() => {});
+    showPanel();
+    refreshSettings().catch(cause => { if (visible) showError(cause); });
   }
 
   function showError(cause) {
@@ -233,7 +297,7 @@
     const startOffset = value ? narrationModel.segments[value.index][0] : cue.offset;
     const result = await send({ type: 'open', session: id, text: transcript.text, action: command,
       value: command === 'seek' ? { index: 0, offset: value?.offset ?? 0 } : undefined,
-      startOffset, resume, provider: settings.provider });
+      startOffset, resume, provider: settings.provider, youtubeSpeed });
     if (id !== session) return;
     if (!result?.ok || !result.timeline) {
       closeNarration(Boolean(narrationModel));
@@ -246,6 +310,10 @@
 
   async function loadTranscript() {
     if (gettingTranscript || mode !== 'transcriptReader') return;
+    if (isAd()) {
+      showError(new Error('Wait until the ad finishes, then load the transcript.'));
+      return;
+    }
     const ticket = ++loadTicket;
     gettingTranscript = true;
     error = '';
@@ -277,6 +345,8 @@
         }
         await new Promise(resolve => setTimeout(resolve, 200));
       }
+    } catch (cause) {
+      if (ticket === loadTicket) showError(cause);
     } finally {
       if (ticket === loadTicket) {
         gettingTranscript = false;
@@ -286,7 +356,10 @@
   }
 
   function switchMode(next) {
-    if (mode === next) return;
+    if (mode === next) {
+      if (next === 'transcriptReader' && !transcript && !isAd()) loadTranscript();
+      return;
+    }
     if (next === 'transcriptReader' && isAd()) {
       showError(new Error('Wait until the ad finishes, then open Transcript Reader.'));
       return;
@@ -298,7 +371,7 @@
     gettingTranscript = false;
     if (next === 'transcriptReader') {
       video?.pause();
-      loadTranscript().catch(showError);
+      loadTranscript();
     } else {
       closeNarration();
       applyRate();
@@ -308,49 +381,59 @@
 
   async function action(name, value) {
     const id = watchId;
+    const actionMode = mode;
     try {
       if (watchPage() !== watchId) return;
       if (['originalVideo', 'transcriptReader'].includes(name)) return switchMode(name);
       if (name === 'loadTranscript') return await loadTranscript();
       if (name === 'close') {
-        ++loadTicket;
-        gettingTranscript = false;
-        visible = false;
-        observer.disconnect();
-        closeNarration();
-        mode = 'originalVideo';
-        scan();
-        return render();
+        dismissedVideo = id;
+        manuallyOpened = false;
+        dismissalChanged = true;
+        hidePanel();
+        await send({ type: 'youtube-dismiss', video: id, dismissed: true });
+        return;
       }
       if (name === 'minimize' || name === 'position') {
-        const patch = name === 'minimize' ? { minimized: !settings.minimized } :
-          { corner: corners[(corners.indexOf(settings.corner) + 1) % corners.length] };
+        const corner = corners[(corners.indexOf(effectiveSettings().corner) + 1) % corners.length];
+        if (name === 'position' && settings.youtube.rememberCorner === false) {
+          youtubeCorner = corner;
+          return render();
+        }
+        const patch = name === 'minimize' ? { minimized: !settings.minimized } : { corner };
         Object.assign(settings, patch);
         render();
         await chrome.storage.local.set(patch);
         return;
       }
-      if (name === 'options') return await send({ type: 'options' });
+      if (name === 'options' || name === 'youtubeOptions' || name === 'providerStatus') {
+        return await send({ type: name === 'providerStatus' ? 'provider-status-page' : 'options' });
+      }
       if (preferences.has(name)) {
-        const result = await send({ type: session ? 'reader-preference' : 'idle-preference', session, preference: name, value });
+        const result = await send({ type: session ? 'reader-preference' : 'idle-preference', session, preference: name, value, youtubeSpeed });
         if (!result?.ok) throw new Error(result?.error || 'Unable to save preference.');
-        if (watchId !== id) return;
+        if (watchId !== id || !visible) return;
         settings = result.settings;
-        applyRate();
+        if (result.youtubeSpeed) youtubeSpeed = result.youtubeSpeed;
+        if (name === 'rate' || name === 'brainRot') applyRate();
+        if (name === 'provider' && value === 'browser-tts' && !session) action('checkService');
         return render();
       }
       if (name === 'diagnostics' || name === 'showDiagnostics') {
         diagnostics = name === 'showDiagnostics' || !diagnostics;
         return render();
       }
-      if (name === 'checkService') {
+      if (name === 'checkService' || name === 'reconnect' && !session) {
+        if (mode === 'originalVideo') return;
         const result = await send({ type: 'probe' });
-        if (watchId !== id) return;
+        if (watchId !== id || mode !== actionMode || !visible) return;
         ({ connection, voices, voice: selectedVoice, error: connectionError, providerError: voiceError } = result);
         return render();
       }
       if (name.startsWith('service-')) {
+        if (mode === 'originalVideo' || (name === 'service-status' && !session && !narrationModel)) return;
         const result = await send({ type: name, session, value });
+        if (watchId !== id || mode !== actionMode || !visible) return;
         if (result?.error) throw new Error(result.error);
         service = result?.service;
         return render();
@@ -365,6 +448,7 @@
         else if (Object.hasOwn(skip, name)) seekVideo(video.currentTime + skip[name]);
         return render();
       }
+      if (name === 'toggle' && !transcript) return await loadTranscript();
       if (!session && transcript && resumeCommands.has(name)) {
         const command = ['toggle', 'retry', 'replaySentence', 'replayParagraph'].includes(name) ? name : 'seek';
         return await openNarration({ command, value: name === 'seek' ? value : undefined });
@@ -378,18 +462,19 @@
       const result = await send({ type: 'control', session: mark, action: name, value });
       if (mark !== session) return;
       if (result?.error) throw new Error(result.error);
+      if (result?.missing && name === 'reconnect') return await action('checkService');
       if (result?.missing && resumeCommands.has(name)) {
         const command = ['retry', 'toggle', 'replaySentence', 'replayParagraph'].includes(name) ? name : 'seek';
         await openNarration({ command, value: name === 'seek' ? value : undefined,
           resume: ['playing', 'loading'].includes(narration.status) });
       }
     } catch (cause) {
-      if (watchId === id && visible) showError(cause);
+      if (watchId === id && mode === actionMode && visible) showError(cause);
     }
   }
 
   chrome.runtime.onMessage.addListener((message, sender) => {
-    if (sender.id !== chrome.runtime.id) return;
+    if (sender.id !== chrome.runtime.id || !message) return;
     if (message.type === 'latest') return openPanel();
     if (message.type !== 'engine-state' || !session || message.owner?.session !== session || watchPage() !== watchId) return;
     if (message.replaced) {
@@ -412,24 +497,23 @@
     if (name === 'latest') openPanel();
     else action(name);
   }, true);
+  promptReaderPlayer.watchRecovery(() => visible && mode === 'transcriptReader' && connection === 'offline' &&
+    ['macos-say-wav-v1', 'kokoro-v1.0-fp16'].includes(settings.provider), () => action('reconnect'));
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area === 'local' && watchPage()) refreshSettings().catch(cause => { if (visible) showError(cause); });
   });
-  window.navigation?.addEventListener('currententrychange', scheduleScan);
-  document.addEventListener('yt-navigate-finish', () => {
-    scheduleScan();
-    if (watchPage()) refreshSettings().catch(() => {});
-  });
+  window.navigation?.addEventListener('currententrychange', routeChanged);
+  document.addEventListener('yt-navigate-finish', routeChanged);
   window.addEventListener('pagehide', () => {
-    visible = false;
-    observer.disconnect();
-    ++loadTicket;
-    gettingTranscript = false;
-    closeNarration();
-    mode = 'originalVideo';
-    scan();
-    render();
+    suspended = true;
+    hidePanel();
+    staleRows.clear();
   });
-  scan();
-  if (watchPage()) refreshSettings().catch(() => {});
+  window.addEventListener('pageshow', event => {
+    if (!event.persisted) return;
+    suspended = false;
+    watchId = undefined;
+    routeChanged();
+  });
+  routeChanged();
 })();

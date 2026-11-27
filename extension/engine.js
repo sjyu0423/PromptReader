@@ -4,8 +4,10 @@ import { PlaybackController } from '../public/core/playback.js';
 import { segmentSource, segmentText, timelineSegments } from '../public/core/segmentation.js';
 import { premiumSpeechText } from '../public/core/speech-text.js';
 import { playbackRate } from '../public/core/preferences.js';
-import { ELEVEN, KOKORO, MACOS, PREVIEW_TEXT } from '../public/core/voices.js';
-import { chooseVoice, providerFor, serviceAction, synthesisProvider, NO_VOICES, NO_KOKORO_VOICES, NO_ELEVEN_DEFAULT, START_SERVICE, VoiceConnectionError } from './extension-provider.js';
+import { BROWSER, ELEVEN, KOKORO, MACOS, PREVIEW_TEXT } from '../public/core/voices.js';
+import { chooseVoice, connectedVoices, serviceAction, synthesisProvider, NO_VOICES, NO_KOKORO_VOICES, NO_ELEVEN_DEFAULT, START_SERVICE, VoiceConnectionError } from './extension-provider.js';
+
+import { browserSpeechMedia, browserSpeechText, browserVoiceList, chooseBrowserVoice, NO_BROWSER_VOICES } from './browser-speech.js';
 
 let owner;
 let source;
@@ -19,6 +21,7 @@ let voiceReady = false;
 let pendingAction;
 let revision = 0;
 let previewRevision = 0;
+let readiness;
 let previewTrack;
 let previewLoading = false;
 let previewOnly = false;
@@ -67,6 +70,7 @@ function retire(replaced = false) {
   pendingAction = undefined;
   voiceReady = false;
   revision++;
+  readiness?.abort();
   stopPreview();
   controller.setDocument(undefined, settings?.voice);
   if (replaced && previous) {
@@ -92,6 +96,10 @@ function resetSynthesis() {
   estimate = 0;
   voiceReady = false;
   voices = [];
+  const browser = settings.provider === BROWSER;
+  controller.generation = browser ? browserSpeechText : generation;
+  controller.media = browser ? browserSpeechMedia(() => settings.browserNetwork === true) : browserAudio;
+  if (browser) return;
   const session = owner.session;
   const provider = synthesisProvider(settings, session, {
     approved: () => approved,
@@ -114,7 +122,7 @@ function resetSynthesis() {
             needsApproval = true;
             emit();
           }
-          if (error instanceof VoiceConnectionError) updateConnection('offline', error.message);
+          if (error instanceof VoiceConnectionError) updateConnection(error.kind, error.message);
         }
         throw error;
       }
@@ -122,27 +130,33 @@ function resetSynthesis() {
   };
 }
 
-async function prepare() {
+async function prepare(reconnect = false) {
+  readiness?.abort();
+  const attempt = readiness = new AbortController();
   const ticket = ++revision;
   updateConnection('connecting');
   try {
+    const browser = settings.provider === BROWSER;
     const paid = settings.provider === ELEVEN;
     const characters = paid ? source.segments.slice(controller.state.index).reduce((sum, _, index) =>
       sum + premiumSpeechText(segmentSource(source, controller.state.index + index)).length, 0) : 0;
     const [available, quote] = await Promise.all([
-      providerFor(settings.provider).listVoices(),
+      browser ? browserVoiceList() : connectedVoices(settings.provider, { signal: attempt.signal }),
       paid ? serviceAction('quote', { session: owner.session, characters }) : undefined,
     ]);
     if (ticket !== revision) return;
     voiceError = undefined;
     voices = available;
-    if (!voices.length) {
+    const preferred = browser ? chooseBrowserVoice(voices, settings.voice, settings.browserNetwork) :
+      chooseVoice(voices, settings.voice, settings.provider);
+    if (!voices.length || (browser && !preferred)) {
       voiceReady = false;
-      const empty = { [ELEVEN]: 'No voices available for this ElevenLabs key.', [KOKORO]: NO_KOKORO_VOICES };
+      const empty = { [BROWSER]: NO_BROWSER_VOICES, [ELEVEN]: 'No voices available for this ElevenLabs key.', [KOKORO]: NO_KOKORO_VOICES };
       updateConnection('no-voices', empty[settings.provider] ?? NO_VOICES);
       return;
     }
-    settings.voice = chooseVoice(voices, settings.voice, settings.provider);
+    const missingVoice = browser && settings.voice && !voices.some(voice => voice.id === settings.voice);
+    settings.voice = preferred;
     voiceReady = Boolean(settings.voice);
     estimate = quote?.estimatedCredits ?? 0;
     needsApproval = Boolean(quote?.confirmationRequired && !approved);
@@ -152,12 +166,13 @@ async function prepare() {
       return;
     }
     controller.setVoice(settings.voice);
-    updateConnection('connected');
+    if (reconnect && controller.state.status === 'error') controller.seekTimeline(controller.state.index, 0);
+    updateConnection('connected', missingVoice ? 'The saved browser voice is unavailable. A local voice is selected. You can choose another in the voice list.' : '');
     if (!needsApproval) runPending();
   } catch (error) {
     if (ticket !== revision) return;
     voiceError = error.providerError;
-    updateConnection('offline', settings.provider !== MACOS || error instanceof VoiceConnectionError
+    updateConnection(error.kind ?? 'offline', settings.provider !== MACOS || error instanceof VoiceConnectionError
       ? error.message : `${error.message} ${START_SERVICE}`);
   }
 }
@@ -187,15 +202,16 @@ async function preview() {
   emit();
   const ticket = ++previewRevision;
   try {
-    const audio = await generation.get(sample, 0, settings.voice);
+    const audio = await controller.generation.get(sample, 0, settings.voice);
     if (ticket !== previewRevision) return;
     previewLoading = false;
-    const finish = () => {
+    const finish = error => {
       if (ticket !== previewRevision) return;
       stopPreview();
+      if (error) connectionError = error.message;
       emit();
     };
-    previewTrack = browserAudio.load(audio, { ended: finish, error: finish, progress() {} });
+    previewTrack = controller.media.load(audio, { ended: finish, error: finish, progress() {} });
     previewTrack.setRate(settings.rate);
     emit();
     await previewTrack.play();
@@ -236,6 +252,12 @@ function act(action, value) {
       }
       if (!voiceReady) return;
       return controller.play();
+    case 'reconnect':
+      if ([MACOS, KOKORO].includes(settings.provider) && connection !== 'connecting') {
+        pendingAction = undefined;
+        return prepare(true);
+      }
+      return;
     case 'retry':
       if (state.status === 'error') return controller.play();
       if (connection === 'connecting') return;
@@ -258,7 +280,7 @@ function act(action, value) {
       }
       return controller[action]();
     case 'voice':
-      if (voices.some(item => item.id === value)) {
+      if (voices.some(item => item.id === value && (!item.network || settings.browserNetwork === true))) {
         if (settings.provider === ELEVEN) {
           controller.pause();
           controller.discardBuffer();
@@ -273,6 +295,17 @@ function act(action, value) {
 }
 
 async function handle(message) {
+  if (message.type === 'browser-voices') return { voices: await browserVoiceList() };
+  if (message.type === 'browser-network-revoked') {
+    if (owner && settings.provider === BROWSER && settings.browserNetwork) {
+      controller.pause();
+      stopPreview();
+      settings.browserNetwork = false;
+      pendingAction = undefined;
+      prepare();
+    }
+    return { ok: true };
+  }
   if (message.type === 'clear-cache') {
     stopPreview();
     controller.discardBuffer();
@@ -320,6 +353,7 @@ async function handle(message) {
   if (message.type === 'reconfigure') {
     const { index } = controller.state;
     stopPreview();
+    controller.stop();
     revision++;
     pendingAction = undefined;
     settings = message.settings;
@@ -327,6 +361,7 @@ async function handle(message) {
     connectionError = '';
     resetSynthesis();
     controller.setDocument(source, settings.voice);
+    controller.setRate(settings.rate);
     controller.seekSentence(index);
     prepare();
     return { ok: true };

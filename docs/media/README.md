@@ -11,6 +11,8 @@ Both GIFs play once. The interface was captured from the unpacked extension in a
 
 [Expanded player](player.png) · [Compact player](compact.png) · [Standalone reader](standalone.png) · [Automatic reading](auto-read.png) · [Kokoro voice search](kokoro.png) · [Brain Rot Mode](brain-rot.png) · [Slow replay](slow-replay.png) · [Timeline](timeline.png) · [Original Video](youtube-original.png) · [Transcript Reader](youtube-transcript.png)
 
+[Welcome](welcome.png) · [Toolbar](toolbar.png) · [Provider status](provider-status.png)
+
 ## Brand assets
 
 The [application icon](../../public/brand/icon-512.png) and Chrome sizes render the same four-bar waveform used in the reader. The [README banner](banner.png) was created with the built-in image generation tool and cropped for the README.

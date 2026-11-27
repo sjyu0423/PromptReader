@@ -190,6 +190,7 @@
   }
 
   async function serviceStatus(type, value) {
+    if (providerId === 'browser-tts') return;
     const result = await send({ type, value, session });
     if (!result?.service) throw new Error(result?.error || 'Restart the local service to enable M2 settings.');
     service = result.service;
@@ -395,6 +396,7 @@
       response.roots.some(root => ranges.some(range => range.intersectsNode(root))));
     if (incomplete) showNotice('Wait for the selected assistant response to finish.');
     else if (value.trim()) start(value);
+    else showNotice('Select some text on the page, then choose Read selected text again.');
   }
 
   async function openPlayback(actionName, index = 0, automatic = false, value, resume = false) {
@@ -426,7 +428,7 @@
     setPanel(true);
     connection = 'connecting';
     connectionError = '';
-    notice = 'Connecting to the local voice service…';
+    notice = providerId === 'browser-tts' ? 'Checking browser voices…' : 'Connecting to the local voice service…';
     render();
     const mark = session;
     openPlayback(actionName, 0, automatic).catch(error => {
@@ -485,8 +487,8 @@
         await chrome.storage.local.set({ corner });
         return;
       }
-      if (name === 'options') {
-        const result = await send({ type: 'options' });
+      if (name === 'options' || name === 'providerStatus') {
+        const result = await send({ type: name === 'options' ? 'options' : 'provider-status-page' });
         if (result?.error) throw new Error(result.error);
         return;
       }
@@ -496,8 +498,8 @@
         return;
       }
       if (name === 'showDiagnostics') { openDiagnostics(); return; }
-      if (name === 'checkService') { scan(); await checkService(); return; }
-      if (['provider', 'model', 'voiceSettings', 'favorite', 'autoScroll', 'preloadPaid', 'rate', 'brainRot', 'theme'].includes(name)) {
+      if (name === 'checkService' || name === 'reconnect' && !session) { scan(); await checkService(); return; }
+      if (['provider', 'model', 'voiceSettings', 'browserNetwork', 'favorite', 'autoScroll', 'preloadPaid', 'rate', 'brainRot', 'theme'].includes(name)) {
         await modifyPreference(name, value);
         return;
       }
@@ -527,6 +529,7 @@
       if (mark !== session) return;
       if (result?.error) throw new Error(result.error);
       if (result?.missing) {
+        if (name === 'reconnect') return await checkService();
         if (name === 'seek') {
           await openPlayback(name, 0, false, value, resume);
         } else if (resumable.has(name)) {
@@ -548,7 +551,7 @@
     if (sender.id !== chrome.runtime.id || !message) return;
     if (message.type === 'latest') readLatest();
     if (message.type === 'diagnostics') openDiagnostics();
-    if (message.type === 'selection' && typeof message.text === 'string') readSelection(message.text);
+    if (message.type === 'selection') readSelection(typeof message.text === 'string' ? message.text : getSelection()?.toString() ?? '');
     if (message.type !== 'engine-state' || message.owner?.session !== session) return;
     if (message.replaced) {
       reset();
@@ -595,6 +598,8 @@
     }).catch(() => {});
   }
   restoreSettings();
+  promptReaderPlayer.watchRecovery(() => visible && connection === 'offline' &&
+    ['macos-say-wav-v1', 'kokoro-v1.0-fp16'].includes(providerId), () => action('reconnect'));
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area !== 'local') return;
     if (changes.shortcuts) shortcuts = changes.shortcuts.newValue ?? {};
@@ -602,7 +607,8 @@
       reader = { ...reader, theme: changes.theme.newValue };
       render();
     }
-    if (!session && (changes.provider || changes.rate || changes.brainRotPreviousRate)) restoreSettings();
+    if ((!session && (changes.provider || changes.rate || changes.brainRotPreviousRate)) ||
+        (providerId === 'browser-tts' && (changes.browserVoice || changes.browserNetwork))) restoreSettings();
     if (changes.autoReadByProvider && providerId) {
       const setting = changes.autoReadByProvider.newValue?.[providerId];
       const next = typeof setting === 'boolean' ? setting : autoReadDefault;

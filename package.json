@@ -1,12 +1,14 @@
 {
   "name": "promptreader",
-  "version": "1.0.0",
+  "version": "1.2.2",
   "private": true,
   "type": "module",
   "engines": {
     "node": ">=22"
   },
   "scripts": {
+    "package:chrome": "node scripts/package-chrome.mjs",
+    "test:chrome-package": "node --test browser-tests/production.mjs",
     "start": "node server/index.js",
     "service": "node scripts/service.mjs",
     "setup:kokoro": "node scripts/setup-kokoro.mjs",
@@ -14,6 +16,7 @@
     "bench": "node bench/run.js",
     "test:browser": "node --test browser-tests/run.mjs",
     "bench:buffering": "node bench/buffering.js",
+    "bench:browser-speech": "node bench/browser-speech.mjs",
     "bench:kokoro": "node bench/kokoro-service.js",
     "bench:reliability": "node --expose-gc bench/reliability.mjs",
     "bench:cache": "node bench/speech-cache.js"

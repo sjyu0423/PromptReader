@@ -13,9 +13,14 @@
 | **M3.0.1 · Interactive playback timeline** | Click, drag, and keyboard seeking with sentence previews, estimated response time, and exact offsets for known audio clips. |
 | **M3.1 · YouTube playback** | Native video playback through 4×, narration of timed YouTube captions, shared timeline controls, and video cue synchronization. |
 | **M3.2 · Installation and reliability** | Portable macOS setup, optional launchd startup, checksum-pinned Kokoro installation, idle unloading, and release review. |
-| **M3.3 · Public release preparation** | v1.0.0 branding and demos, installation verification, and a source-only export pending publication approval. |
+| **M3.3 · Public release preparation** | v1.0.0 branding and demos, installation verification, and a clean source-only public release. |
 | **M3 · Prototype validation and reliability** | Test representative long transcripts, browser and service lifecycle changes, latency, and listening quality. |
-| **M4 · AI explanation mode** | Add opt-in explanations alongside direct reading. |
+| **M4.0 · Universal webpage reader** | Read selected, article, or visible page text on demand with temporary tab access and shared playback. |
+| **M4.0.1 · YouTube automatic activation** | Open the reader on desktop watch pages and playlist transitions, with native playback independent of the speech service. |
+| **M4.1 · Standalone Browser TTS** | Read without the optional local service using Chrome Web Speech and installed system voices. |
+| **M4.2 · Onboarding and service recovery** | First-install welcome, toolbar reading actions, optional provider setup and bounded reconnection. |
+| **M4.3 · Chrome Web Store preparation** | Prepare and verify the extension ZIP, listing, privacy policy, reviewer instructions and graphics. The draft ID is verified and the policy is public. Store submission and release publication await approval. |
+| **Future · AI reading modes** | Explore optional Smart, Key Points, Summary, and explanations alongside the original Full mode. |
 | **M5 · Claude Code integration** | Add a Claude Code text source that feeds the shared reader. |
 | **M6 · Codex integration** | Add a Codex text source that feeds the shared reader. |
 

@@ -1,5 +1,35 @@
 # Changelog
 
+## 1.2.2
+
+- Build an allowlisted Chrome Web Store ZIP with reproducible bytes, SHA-256 and a file inventory.
+- Document privacy, permissions, reviewer checks and Store publication. Prepare five screenshots, an icon and promo tiles.
+- Pin the verified Store origin alongside the existing unpacked extension origin. Publish the approved privacy policy independently of the release.
+
+## 1.2.1
+
+- Open a dismissible welcome page on first install with local voice preview, speed setup, and provider instructions.
+- Add a toolbar menu for webpage reading, dedicated players, settings, and provider status.
+- Distinguish local service failures from missing Kokoro assets. Reconnect with bounded backoff and retain the current sentence without automatically resuming.
+
+## 1.2.0
+
+- Default to Browser TTS on new extension installs and preserve existing providers.
+- Add local and network voice labels, language filtering, and an offline fallback for unavailable service-backed voices.
+- Read ChatGPT, webpages and YouTube transcripts through the shared controller without running the optional service.
+
+## 1.1.1
+
+- Automatically open PromptReader on YouTube watch pages and playlist video changes.
+- Save YouTube activation, default mode, speed and corner preferences. Closing hides the current video’s panel in that tab.
+- Keep native video controls available while the speech service is stopped. Load transcript captions and start narration on request.
+
+## 1.1.0
+
+- Read selected text, the main article, or visible content on ordinary websites using temporary tab access.
+- Preserve webpage structure and highlight the current sentence when its source is available.
+- Reuse the shared playback, seeking, voice, and cache controls. Require explicit page consent for ElevenLabs.
+
 ## 1.0.0
 
 - Added PromptReader branding, Chrome icons, installation guides, and silent product demonstrations.

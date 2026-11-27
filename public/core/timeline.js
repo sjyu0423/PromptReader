@@ -1,4 +1,4 @@
-const promptReaderTimeline = (() => {
+var promptReaderTimeline = globalThis.promptReaderTimeline ?? (() => {
   const style = new CSSStyleSheet();
   style.replaceSync(`
     .playback-timeline { position: relative; min-width: 0; }

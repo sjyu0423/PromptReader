@@ -1,7 +1,9 @@
 import { DEFAULT_SHORTCUTS, SHORTCUT_KEYS, SHORTCUT_LABELS, getSettings } from './settings.js';
 
-const form = document.querySelector('form');
+const form = document.querySelector('#shortcuts');
 const status = document.querySelector('#status');
+const youtubeForm = document.querySelector('#youtube-preferences');
+const youtubeStatus = document.querySelector('#youtube-status');
 const controls = new Map();
 function display(values) {
   for (const [action, select] of controls) select.value = values[action];
@@ -20,7 +22,15 @@ for (const [action, title] of Object.entries(SHORTCUT_LABELS)) {
 }
 
 display(DEFAULT_SHORTCUTS);
+function displayYouTube(preferences) {
+  for (const [key, value] of Object.entries(preferences)) {
+    const input = youtubeForm.elements.namedItem(key);
+    if (input.type === 'checkbox') input.checked = value;
+    else input.value = value;
+  }
+}
 getSettings().then(settings => {
+  displayYouTube(settings.youtube);
   display(settings.shortcuts);
   document.documentElement.dataset.theme = settings.theme;
 }).catch(error => { status.textContent = error.message; });
@@ -45,4 +55,20 @@ form.addEventListener('submit', async event => {
 document.querySelector('#reset').addEventListener('click', () => {
   display(DEFAULT_SHORTCUTS);
   form.requestSubmit();
+});
+
+document.querySelector('#chrome-shortcuts').addEventListener('click', () => {
+  chrome.tabs.create({ url: 'chrome://extensions/shortcuts' }).catch(error => { status.textContent = error.message; });
+});
+
+youtubeForm.addEventListener('submit', event => event.preventDefault());
+youtubeForm.addEventListener('change', async () => {
+  const youtube = Object.fromEntries([...youtubeForm.elements].map(input =>
+    [input.name, input.type === 'checkbox' ? input.checked : input.value]));
+  try {
+    await chrome.storage.local.set({ youtube });
+    youtubeStatus.textContent = 'YouTube preferences saved.';
+  } catch (error) {
+    youtubeStatus.textContent = error.message;
+  }
 });

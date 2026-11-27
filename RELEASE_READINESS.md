@@ -18,7 +18,7 @@ The pinned origin protects against ordinary web pages. Native local processes ca
 
 ## Licensing and redistribution
 
-The copyright holder approved Apache-2.0 for PromptReader’s own source. It provides permissive terms and an explicit patent grant. Keep the first release source-only and retain upstream component licenses. [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0)
+**Recommendation:** Apache-2.0 for PromptReader’s own source, subject to the copyright holder’s approval and a contribution review. It provides permissive terms and an explicit patent grant. Keep the first release source-only and retain upstream component licenses. [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0)
 
 | Component | Distribution treatment |
 | --- | --- |
@@ -34,11 +34,10 @@ The copyright holder approved Apache-2.0 for PromptReader’s own source. It pro
 - Release validation passed 65 automated tests, including native Kokoro and disposable launchd, and 35 muted headless Chrome results. The checks include a clean installation in a path with spaces, reinstalling with updated settings, missing Node guidance, opt-in login configuration, background startup, crash recovery and uninstall.
 - The v1.0.0 live smoke test mounted the ChatGPT content script in an anonymous profile and verified Original Video and the connected, paused Transcript Reader against the captioned TED video. Signed-in ChatGPT completion behavior was exercised in browser fixtures. [Live test video](https://www.youtube.com/watch?v=iG9CE55wbtY)
 - Clean installation and native Kokoro inference passed with a temporary data directory. The installer verified newly downloaded assets and rejected a modified voice file. The launchd test used an isolated label and port, checked suspend/resume, recovered after SIGKILL, cleaned its temporary files, and uninstalled the job. Login registration was tested in a temporary home directory.
-- Chrome timing checks measure warmed playback through a silent audio graph. First-clip startup latency varies with the browser and audio device.
 - Browser regressions cover conversation navigation, automatic reading, multiple tabs, provider switching, YouTube navigation and cue sync, Chrome and service restart, long inputs, 4× playback, rapid controls, seeking, and closing the player. The restart test uses local fixtures while blocking the public ChatGPT and YouTube hosts.
 - A narrower YouTube layout did not expose the transcript automatically during the M3.2 review. Use the page’s **Show transcript** control before retrying if automatic discovery fails.
 - Actual Mac sleep/wake and whole-machine network transitions remain manual checks. The automated test temporarily suspends the local service process. For an end-to-end check, start a local-provider session, sleep and wake the Mac, then check the highlighted sentence, timeline position, and Retry. Disconnect Wi-Fi while a page is loaded and verify cached audio and local synthesis before reconnecting.
-- The public repository starts with a separate source-only history. Physical sleep/wake, machine-wide Wi-Fi transitions, and live signed-in ChatGPT completion remain unverified. Models and third-party binaries are installed separately.
+- Confirm the project license and public Git identity/history, repeat the advisory scan at publication, and finish the sleep/wake and network-transition checks. Keep the first archive source-only until redistribution reviews are complete.
 
 ## Resource measurements from M3.2
 

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { once } from 'node:events';
 import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -7,7 +8,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import test from 'node:test';
 import { longText } from '../bench/fixtures.js';
 import { segmentSource, segmentText } from '../public/core/segmentation.js';
-import { extensionOrigin } from '../server/extension-origin.js';
+import { extensionOrigin as developmentOrigin, extensionOrigins, idFromPublicKey, storeIdentity } from '../server/extension-origin.js';
 import { createReaderServer } from '../server/http.js';
 import { ElevenLabsProvider } from '../server/elevenlabs.js';
 import { SpeechService } from '../server/speech-service.js';
@@ -20,11 +21,18 @@ const fixture = await readFile(new URL('./fixtures/chatgpt.html', import.meta.ur
 const rolloutFixture = await readFile(new URL('./fixtures/chatgpt-live-rollout.html', import.meta.url), 'utf8');
 const uiFixture = await readFile(new URL('./fixtures/ui-preview.html', import.meta.url), 'utf8');
 const screenshots = process.env.PROMPTREADER_SCREENSHOTS;
+const storeScreenshots = process.env.PROMPTREADER_STORE_SCREENSHOTS;
 const extractor = await readFile(new URL('../extension/content/extraction.js', import.meta.url), 'utf8');
+const testSpeech = await readFile(new URL('./silent-speech.js', import.meta.url), 'utf8');
 const testAudio = await readFile(new URL('./silent-audio.js', import.meta.url), 'utf8');
 const speaker = '[data-promptreader="speaker"]';
 const nativeTest = process.env.PROMPTREADER_TEST_NATIVE === '1';
 const nativeKokoro = process.env.PROMPTREADER_TEST_KOKORO === '1';
+const storeNative = process.env.PROMPTREADER_TEST_STORE_NATIVE === '1';
+const releaseZip = process.env.PROMPTREADER_CHROME_ZIP && resolve(process.env.PROMPTREADER_CHROME_ZIP);
+const packagedManifest = releaseZip && JSON.parse(execFileSync('unzip', ['-p', releaseZip, 'manifest.json'], { encoding: 'utf8' }));
+const extensionOrigin = packagedManifest?.key ? `chrome-extension://${idFromPublicKey(packagedManifest.key)}` : developmentOrigin;
+assert.ok(extensionOrigins.includes(extensionOrigin), 'The tested identity must be authorized by the local service.');
 
 // Valid short PCM frames, decoded without an audio device by the offscreen test adapter.
 const wav = Buffer.alloc(44 + 440);
@@ -42,8 +50,17 @@ wav.write('data', 36);
 wav.writeUInt32LE(440, 40);
 
 async function extensionCopy(directory, port) {
-  for (const file of ['manifest.json', 'extension', 'public/core', 'public/brand']) {
-    await cp(new URL(file, ROOT), join(directory, file), { recursive: true });
+  if (releaseZip) {
+    await mkdir(directory, { recursive: true });
+    execFileSync('unzip', ['-q', releaseZip, '-d', directory]);
+    if (!packagedManifest.key) {
+      const development = JSON.parse(await readFile(new URL('manifest.json', ROOT), 'utf8'));
+      await writeFile(join(directory, 'manifest.json'), JSON.stringify({ ...packagedManifest, key: development.key }));
+    }
+  } else {
+    for (const file of ['manifest.json', 'extension', 'public/core', 'public/brand']) {
+      await cp(new URL(file, ROOT), join(directory, file), { recursive: true });
+    }
   }
   for (const file of ['manifest.json', 'extension/extension-provider.js']) {
     const path = join(directory, file);
@@ -51,9 +68,10 @@ async function extensionCopy(directory, port) {
     await writeFile(path, original.replaceAll('127.0.0.1:4173', `127.0.0.1:${port}`));
   }
   const page = join(directory, 'extension/offscreen.html');
-  const html = (await readFile(page, 'utf8')).replace('<body>', '<body><script src="./silent-audio.js"></script>');
+  const html = (await readFile(page, 'utf8')).replace('<body>', '<body><script src="./silent-audio.js"></script><script src="./silent-speech.js"></script>');
   await writeFile(page, html);
   await writeFile(join(directory, 'extension/silent-audio.js'), testAudio);
+  await writeFile(join(directory, 'extension/silent-speech.js'), testSpeech);
 }
 
 function testResponse(id, paragraphs, attributes = 'data-status="completed"') {
@@ -74,7 +92,7 @@ async function expectText(tab, id, expected) {
 const control = (tab, id) => click(tab, `#${id}`, { shadow: true });
 const countButtons = tab => tab.evaluate(`document.querySelectorAll('${speaker}').length`);
 
-test('Manifest V3 extension with simulated ChatGPT in headless Chrome', { timeout: 120_000 }, async t => {
+test('Manifest V3 extension with simulated ChatGPT in headless Chrome', { timeout: 180_000 }, async t => {
   const binary = process.env.CHROME_FOR_TESTING_BIN;
   assert.ok(binary, 'Set CHROME_FOR_TESTING_BIN to the Chrome for Testing executable.');
   const directory = await mkdtemp(join(tmpdir(), 'promptreader-m1-'));
@@ -110,21 +128,28 @@ test('Manifest V3 extension with simulated ChatGPT in headless Chrome', { timeou
     },
   });
   let service;
+  let modelMissing = false;
   let emptyVoiceInventory = false;
   let visualFailure;
   const native = nativeTest ? new MacOSProvider() : undefined;
   const fixtureVoices = [{ id: 'Samantha', language: 'en_US' }, { id: 'Daniel', language: 'en_GB' }];
   const kokoroRequests = [];
-  const residentKokoro = nativeKokoro ? new KokoroProvider() : undefined;
+  const residentKokoro = nativeKokoro || storeNative ? new KokoroProvider() : undefined;
+  const nativeAudio = new Map();
   t.after(() => residentKokoro?.close());
   const kokoro = {
-    listVoices: () => residentKokoro?.listVoices() ?? [
+    listVoices: () => nativeKokoro ? residentKokoro.listVoices() : [
       { id: 'af_heart', language: 'en-US', name: 'Heart' }, { id: 'bf_emma', language: 'en-GB', name: 'Emma' },
     ],
-    status: () => residentKokoro?.status() ?? { state: 'ready' },
-    synthesize(request) {
+    status: () => modelMissing ? { state: 'missing' } : residentKokoro?.status() ?? { state: 'ready' },
+    async synthesize(request) {
       kokoroRequests.push(request);
-      return residentKokoro?.synthesize(request) ?? wav;
+      if (storeNative && request.text.startsWith('Store identity Kokoro probe')) {
+        const audio = await residentKokoro.synthesize(request);
+        nativeAudio.set('kokoro', audio);
+        return audio;
+      }
+      return nativeKokoro ? residentKokoro.synthesize(request) : wav;
     },
   };
   const provider = {
@@ -134,6 +159,11 @@ test('Manifest V3 extension with simulated ChatGPT in headless Chrome', { timeou
       if (visualFailure && request.text.startsWith('This sentence is waiting')) {
         await visualFailure;
         throw new Error('The local voice service could not synthesize this sentence.');
+      }
+      if (storeNative && request.text.startsWith('Store identity native probe')) {
+        const audio = await native.synthesize(request);
+        nativeAudio.set('macos', audio);
+        return audio;
       }
       if (native && request.text.includes('Native probe')) return native.synthesize(request);
       return wav;
@@ -155,15 +185,121 @@ test('Manifest V3 extension with simulated ChatGPT in headless Chrome', { timeou
   const chrome = await startChrome(resolve(binary), join(directory, 'profile'), unpacked);
   t.after(() => chrome.close());
   const tab = await chrome.page('https://chatgpt.com/c/fixture', fixture);
-  const worker = await chrome.find(`${extensionOrigin}/extension/worker.js`, 'registered extension service worker');
+  let worker = await chrome.find(`${extensionOrigin}/extension/worker.js`, 'registered extension service worker');
   await until(async () => (await countButtons(tab)) === 2, 'two initial speaker buttons');
 
-  async function capture(page, name) {
+  async function toolbar(page, mode = 'open', { restricted = false, screenshot } = {}) {
+    await chrome.triggerAction(page, new URL(extensionOrigin).hostname);
+    const popup = await chrome.find(extensionOrigin + '/extension/popup.html', 'PromptReader toolbar popup');
+    if (screenshot) await capture(popup, screenshot, false);
+    await click(popup, `[data-mode="${mode}"]`, { bringToFront: false, scroll: false });
+    if (restricted) await until(() => popup.evaluate("document.querySelector('#toolbar-status').textContent.includes('Chrome pages')"), 'restricted popup message');
+  }
+
+  await t.test('fresh installation opens welcome once and Skip preserves setup defaults', async () => {
+    const welcome = await chrome.find(extensionOrigin + '/extension/welcome.html', 'first-install welcome');
+    await until(() => welcome.evaluate("document.querySelector('#browser-status')?.textContent === '2 local / 3 discovered'"), 'local browser voice count');
+    assert.equal(await welcome.evaluate("document.querySelector('#mac-status').textContent"), 'Service not checked');
+    await welcome.command('Emulation.setDeviceMetricsOverride', { width: 1050, height: 910, deviceScaleFactor: 1, mobile: false });
+    await capture(welcome, 'm42-welcome');
+    await click(welcome, '#preview');
+    const engine = await chrome.find(extensionOrigin + '/extension/offscreen.html', 'welcome browser preview');
+    await until(() => engine.evaluate("silentSpeech.current?.voice.name === 'Fixture English'"), 'preview requested explicitly');
+    await click(welcome, '#skip');
+    await until(() => worker.evaluate("chrome.storage.local.get('onboarding').then(x => x.onboarding === 'skipped')"), 'stored dismissal');
+    await until(() => engine.evaluate('!silentSpeech.current'), 'dismissal stops the preview');
+  });
+
+  await t.test('welcome can be reopened, refreshed after an empty inventory, and completed with preferences', async () => {
+    const welcome = await chrome.extensionPage(extensionOrigin + '/extension/welcome.html');
+    await until(() => welcome.evaluate("document.querySelector('#preview')?.disabled === false"), 'local choices');
+    const engine = await chrome.find(extensionOrigin + '/extension/offscreen.html', 'browser voice inventory');
+    await engine.evaluate('silentSpeech.empty = true');
+    await click(welcome, '#check-voices');
+    await until(() => welcome.evaluate("document.querySelector('#browser-status')?.textContent === 'No local voices'"), 'empty Browser TTS inventory');
+    await engine.evaluate('silentSpeech.empty = false');
+    await click(welcome, '#check-voices');
+    await until(() => welcome.evaluate("document.querySelector('#voice')?.disabled === false"), 'refreshed Browser TTS inventory');
+    await welcome.evaluate("document.querySelector('#voice').selectedIndex = 1; document.querySelector('#voice').dispatchEvent(new Event('change'));");
+    await welcome.evaluate("document.querySelector('#speed').value = '3'; document.querySelector('#speed').dispatchEvent(new Event('change'));");
+    await click(welcome, '#complete');
+    await until(() => worker.evaluate("chrome.storage.local.get('onboarding').then(x => x.onboarding === 'completed')"), 'completed onboarding');
+    const saved = await worker.evaluate("chrome.storage.local.get(['rate','browserVoice'])");
+    assert.equal(saved.rate, 3);
+    assert.match(saved.browserVoice, /fixture-french/);
+    await worker.evaluate("chrome.storage.local.set({ rate: 2, browserVoice: '' })");
+    await tab.command('Page.bringToFront');
+  });
+
+
+  await t.test('fresh install discovers browser voices and reads with the local backend completely stopped', async () => {
+    await stopService();
+    try {
+      const installed = await until(() => worker.evaluate("typeof chrome === 'undefined' ? null : chrome.storage.local.get('provider').then(x => x.provider)"), 'initial provider stored');
+      assert.equal(installed, 'browser-tts');
+      const noService = await chrome.page('https://chatgpt.com/c/browser-first-run', '<main>' +
+        testResponse('browser-first', '<p>Browser first sentence. The browser advances.</p><p>A new paragraph starts here.</p>') + '</main>');
+      await click(noService, '#browser-first ' + speaker);
+      await expectText(noService, 'status', /Playing · 2×[\s\S]*Browser voices ready/);
+      const engine = await chrome.find(extensionOrigin + '/extension/offscreen.html', 'browser speech offscreen page');
+      assert.equal(await engine.evaluate('silentSpeech.current.voice.name'), 'Fixture English');
+      await control(noService, 'settings');
+      assert.equal(await read(noService, 'error'), '');
+      await control(noService, 'settings');
+      await control(noService, 'replayParagraph');
+      await expectText(noService, 'status', /Playing · 1\.5× · Segment 1\/3/);
+      await engine.evaluate('silentSpeech.finish()');
+      await expectText(noService, 'status', /Playing · 1\.5× · Segment 2\/3/);
+      await engine.evaluate('silentSpeech.finish()');
+      await expectText(noService, 'status', /Playing · 2× · Segment 3\/3/);
+      await control(noService, 'brainRot');
+      await until(() => engine.evaluate('silentSpeech.current?.rate === 4'), 'active utterance issued at 4×');
+      await control(noService, 'toggle');
+      await expectText(noService, 'status', /Paused · 4×/);
+      const pointer = await timelinePointer(noService, 'estimated Browser TTS seek');
+      await pointer('mouseMoved', .1);
+      await expectText(noService, 'timeline-preview', /Est\..*Start of sentence/);
+      await pointer('mousePressed', .1, true);
+      await pointer('mouseReleased', .1);
+      await expectText(noService, 'segment', 'Browser first sentence.');
+      assert.equal(await engine.evaluate('silentSpeech.current === undefined'), true);
+      await control(noService, 'toggle');
+      await expectText(noService, 'status', /Playing · 4× · Segment 1\/3/);
+      await engine.evaluate('silentSpeech.fail()');
+      await expectText(noService, 'error', /Playback failed at segment 1/);
+      await control(noService, 'toggle');
+      await expectText(noService, 'status', /Playing · 4× · Segment 1\/3/);
+      await control(noService, 'close');
+      assert.equal(await engine.evaluate('silentSpeech.maximum'), 1);
+      assert.equal(requested.length, 0);
+    } finally {
+      await worker.evaluate('chrome.storage.local.set({provider:"macos-say-wav-v1",rate:2,brainRotPreviousRate:null})');
+      await startService(port);
+    }
+  });
+
+
+  async function capture(page, name, bringToFront = true) {
     if (!screenshots) return;
     await mkdir(screenshots, { recursive: true });
-    await page.command('Page.bringToFront');
+    if (bringToFront) await page.command('Page.bringToFront');
     const { data } = await page.command('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false });
     await writeFile(join(screenshots, name + '.png'), Buffer.from(data, 'base64'));
+  }
+
+  async function storeCapture(page, name, zoom) {
+    if (!storeScreenshots) return;
+    await mkdir(storeScreenshots, { recursive: true });
+    await page.command('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
+    try {
+      await page.command('Page.bringToFront');
+      if (zoom) await page.evaluate(`document.documentElement.style.zoom = '${zoom}'`);
+      const { data } = await page.command('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false });
+      await writeFile(join(storeScreenshots, name + '.png'), Buffer.from(data, 'base64'));
+    } finally {
+      if (zoom) await page.evaluate("document.documentElement.style.zoom = ''");
+      await page.command('Emulation.setDeviceMetricsOverride', { width: 1180, height: 900, deviceScaleFactor: 1, mobile: false });
+    }
   }
 
   await t.test('extracts semantically ordered content while excluding interface and duplicate math', async () => {
@@ -189,6 +325,7 @@ test('Manifest V3 extension with simulated ChatGPT in headless Chrome', { timeou
   });
 
   await t.test('adds one button per dynamic turn and gates explicit and composer-indicated streaming', async () => {
+    await tab.command('Page.bringToFront');
     const partial = testResponse('partial', '<p>Partial response text.</p>', 'data-is-streaming="true"');
     await tab.evaluate(`document.querySelector('main').insertAdjacentHTML('beforeend', ${JSON.stringify(partial)})`);
     await until(async () => (await countButtons(tab)) === 3, 'dynamic speaker');
@@ -359,7 +496,7 @@ test('Manifest V3 extension with simulated ChatGPT in headless Chrome', { timeou
     assert.deepEqual(settings, { voice, rate: 3, replayRate: 1.5, minimized: true, corner: 'bottom-left' });
 
     const options = await chrome.extensionPage(`${extensionOrigin}/extension/options.html`);
-    await until(() => options.evaluate('document.querySelectorAll("select").length === 7'), 'shortcut settings');
+    await until(() => options.evaluate('document.querySelectorAll("#shortcuts select").length === 7'), 'shortcut settings');
     await options.evaluate(`document.querySelector('[name="latest"]').value = 'KeyL';
       document.querySelector('[name="brainRot"]').value = 'KeyG';
       document.querySelector('form').requestSubmit();`);
@@ -473,14 +610,14 @@ test('Manifest V3 extension with simulated ChatGPT in headless Chrome', { timeou
     </main><form data-chatgpt-composer><textarea aria-label="Prompt"></textarea>
     <button type="button" aria-label="Send prompt">Send</button></form></body></html>`;
 
-  async function openAutoPanel(page, expectLocal = true) {
+  async function openAutoPanel(page, expectLocal = true, serviceLabel = /Service: Local service connected/) {
     await page.command('Page.bringToFront');
     await until(() => page.evaluate(`!!document.querySelector('[data-promptreader="player"]')`), 'auto-read player-mounted');
     await worker.evaluate(`(async () => {
       const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
       await chrome.tabs.sendMessage(tab.id, { type: 'diagnostics' }, { frameId: 0 });
     })()`);
-    await expectText(page, 'diagnostics-output', /Service: Local service connected/);
+    await expectText(page, 'diagnostics-output', serviceLabel);
     if (expectLocal) await until(() => page.evaluate(`document.querySelector('[data-promptreader="player"]').shadowRoot.querySelector('#autoRead').checked`), 'default local Auto-read setting');
   }
 
@@ -622,16 +759,22 @@ test('Manifest V3 extension with simulated ChatGPT in headless Chrome', { timeou
     await openAutoPanel(page);
     await delay(350);
     assert.equal(requestedText('Auto-read historical answer').length, 0);
-    await addAnswer(page, 'auto-one', 'Automatic answer one. Its second sentence remains.');
+    await addAnswer(page, 'auto-one', 'The playback speed stays independent of the voice. You can replay a sentence without changing your usual pace.');
     await delay(350);
-    assert.equal(requestedText('Automatic answer one').length, 0);
+    assert.equal(requestedText('The playback speed stays independent of the voice').length, 0);
     await capture(page, 'demo-auto-waiting');
     await finishAutoTurn(page, 'auto-one');
-    await expectText(page, 'segment', 'Automatic answer one.');
+    await expectText(page, 'segment', 'The playback speed stays independent of the voice.');
     await expectText(page, 'status', /Playing · 3× · Segment 1\/2/);
     await capture(page, 'demo-auto-playing');
+    if (storeScreenshots) {
+      await control(page, 'diagnostics');
+      await page.evaluate(`document.querySelector('header').textContent = 'Listening study / Sample conversation';
+        document.getElementById('original-history').querySelector('p').textContent = 'Why does the reading speed stay steady after I change voices?'`);
+      await storeCapture(page, '01-chatgpt-auto-read');
+    }
     const selected = await worker.evaluate('chrome.storage.local.get("voice").then(x => x.voice)');
-    assert.equal(requestedText('Automatic answer one')[0].voice, selected);
+    assert.equal(requestedText('The playback speed stays independent of the voice')[0].voice, selected);
     await control(page, 'replaySentence');
     await expectText(page, 'status', /Playing · 1\.5×/);
     const engine = await chrome.find(`${extensionOrigin}/extension/offscreen.html`, 'auto-read engine');
@@ -1109,6 +1252,7 @@ test('Manifest V3 extension with simulated ChatGPT in headless Chrome', { timeou
     await engine.evaluate("const visualTrack = silentMedia.tracks.at(-1); visualTrack.duration = 3; visualTrack.currentTime = 1.4; visualTrack.dispatchEvent(new Event('timeupdate'))");
     await until(() => page.evaluate(`${element('#progress')}.value > 0.15`), 'visible progress');
     await capture(page, '05-playing-4x');
+    await storeCapture(page, '02-brain-rot');
     await control(page, 'replaySentence');
     await expectText(page, 'status', /Playing · 1\.5×/);
     await capture(page, 'demo-slow-replay');
@@ -1235,10 +1379,8 @@ test('Manifest V3 extension with simulated ChatGPT in headless Chrome', { timeou
       const results = [];
       try {
         await context.resume();
-        // The first clip starts Chrome's media pipeline and audio graph.
-        // Keep device startup outside the steady-state speed measurements.
-        const measuredRates = [2, 3.25, 3.5, 3.75, 4];
-        for (const [index, rate] of [4, ...measuredRates].entries()) {
+        // Start the browser's audio graph before measuring steady-state speed.
+        for (const [run, rate] of [4, 2, 3.25, 3.5, 3.75, 4].entries()) {
           let ended, failed;
           const finished = new Promise((resolve, reject) => { ended = resolve; failed = reject; });
           const track = browserAudio.load(blob, { ended: () => ended(performance.now()), progress() {}, error: failed });
@@ -1255,10 +1397,8 @@ test('Manifest V3 extension with simulated ChatGPT in headless Chrome', { timeou
           signal.getFloatFrequencyData(bins);
           const peak = bins.indexOf(bins.reduce((max, value) => Math.max(max, value), -Infinity));
           const wallSeconds = ((await finished) - start) / 1000;
-          if (index > 0) {
-            results.push({ rate, sourceSeconds: element.duration, wallSeconds, peakHz: peak * context.sampleRate / signal.fftSize,
-              peakDb: bins[peak], preservesPitch: element.preservesPitch });
-          }
+          if (run) results.push({ rate, sourceSeconds: element.duration, wallSeconds,
+            peakHz: peak * context.sampleRate / signal.fftSize, peakDb: bins[peak], preservesPitch: element.preservesPitch });
           source.disconnect();
           signal.disconnect();
           track.dispose();
@@ -1301,14 +1441,15 @@ test('Manifest V3 extension with simulated ChatGPT in headless Chrome', { timeou
       <transcript-segment-view-model style="display:block"><span class="ytwTranscriptSegmentViewModelTimestamp">0:03</span>
         <span role="text">YouTube alpha begins.</span></transcript-segment-view-model>
       <ytd-transcript-segment-renderer style="display:block"><span class="segment-timestamp">0:10</span>
-        <span class="segment-text">YouTube bravo follows.</span></ytd-transcript-segment-renderer>
+        <span class="segment-text">The transcript stays synchronized with the video.</span></ytd-transcript-segment-renderer>
       <transcript-segment-view-model style="display:block"><span class="ytwTranscriptSegmentViewModelTimestamp">0:24</span>
         <span role="text">YouTube charlie ends.</span></transcript-segment-view-model>
     </aside>
   </ytd-watch-flexy></body></html>`;
-  async function openYouTube() {
-    await worker.evaluate('chrome.storage.local.set({provider:"macos-say-wav-v1",rate:2,brainRotPreviousRate:null,minimized:false,shortcuts:{latest:"KeyL"}})');
-    const page = await chrome.page('https://www.youtube.com/watch?v=Fixture0001', youtubeFixture);
+  const youtubeURL = 'https://www.youtube.com/watch?v=Fixture0001';
+  const youtubeHost = '[data-promptreader="player"]';
+  const isYouTubeOpen = page => page.evaluate(`Boolean(document.querySelector('${youtubeHost}:not([hidden])'))`);
+  async function attachYouTubeMedia(page) {
     await page.evaluate(`(() => {
       const bytes = Uint8Array.from(atob(${JSON.stringify(wav.subarray(0, 44).toString('base64'))}), ch => ch.charCodeAt(0));
       const samples = new Uint8Array(32 * 44100);
@@ -1318,10 +1459,24 @@ test('Manifest V3 extension with simulated ChatGPT in headless Chrome', { timeou
       document.querySelector('video').src = URL.createObjectURL(new Blob([bytes, samples], { type: 'audio/wav' }));
     })()`);
     await until(() => page.evaluate('document.querySelector("video").duration === 32'), '32-second native media fixture');
-    await until(() => page.evaluate(`Boolean(document.querySelector('[data-promptreader="player"]'))`), 'YouTube player injected');
-    await key(page, 'KeyL', { alt: true, value: 'l' });
+  }
+
+  async function openYouTube() {
+    await worker.evaluate('chrome.storage.local.set({provider:"macos-say-wav-v1",rate:2,brainRotPreviousRate:null,minimized:false,shortcuts:{latest:"KeyL"},youtube:{}})');
+    const page = await chrome.page(youtubeURL, youtubeFixture);
+    await attachYouTubeMedia(page);
     await expectText(page, 'status', /Paused · 2×/);
+    assert.equal(await isYouTubeOpen(page), true, 'direct navigation opens the player without a gesture');
     return page;
+  }
+
+  async function navigateYouTube(page, path) {
+    await page.evaluate(`(() => {
+      const next = new URL(${JSON.stringify(path)}, location.href);
+      history.pushState({}, '', next);
+      document.querySelector('ytd-watch-flexy').setAttribute('video-id', next.searchParams.get('v') || '');
+      document.dispatchEvent(new Event('yt-navigate-finish'));
+    })()`);
   }
 
   await t.test('YouTube Original Video seeks the native player on release and supports 4× playback', async () => {
@@ -1366,11 +1521,12 @@ test('Manifest V3 extension with simulated ChatGPT in headless Chrome', { timeou
     await control(page, 'brainRot');
     await page.evaluate('document.querySelector("video").currentTime = 12');
     await control(page, 'transcriptReader');
-    await expectText(page, 'segment', 'YouTube bravo follows.');
+    await expectText(page, 'segment', 'The transcript stays synchronized with the video.');
     await expectText(page, 'status', /Paused · 4× · Segment 2\/3/);
     await capture(page, 'demo-youtube-transcript');
+    await storeCapture(page, '03-youtube');
     assert.equal(await page.evaluate('document.querySelector("video").currentTime'), 10);
-    assert.equal(requestedText('YouTube bravo').length, 0);
+    assert.equal(requestedText('The transcript stays synchronized with the video').length, 0);
     await control(page, 'toggle');
     await expectText(page, 'status', /Playing · 4× · Segment 2\/3/);
     const engine = await chrome.find(`${extensionOrigin}/extension/offscreen.html`, 'YouTube narration audio');
@@ -1398,7 +1554,7 @@ test('Manifest V3 extension with simulated ChatGPT in headless Chrome', { timeou
     assert.equal(await page.evaluate('document.querySelector("video").currentTime'), 13);
     await control(page, 'toggle');
     await expectText(page, 'status', /Playing · 4× · Segment 2\/3/);
-    assert.equal(requestedText('YouTube bravo').length, 1);
+    assert.equal(requestedText('The transcript stays synchronized with the video').length, 1);
     await control(page, 'originalVideo');
     await expectText(page, 'status', /Paused · 4×/);
     await until(() => engine.evaluate('silentMedia.tracks.every(track => !track.active)'), 'narration stops when switching modes');
@@ -1442,13 +1598,472 @@ test('Manifest V3 extension with simulated ChatGPT in headless Chrome', { timeou
     await control(page, 'close');
   });
 
+  await t.test('YouTube opens on SPA watch navigation and playlist advances without duplicates', async () => {
+    await worker.evaluate('chrome.storage.local.set({youtube:{},rate:3.25,minimized:true,corner:"top-left",theme:"light"})');
+    const page = await chrome.page('https://www.youtube.com/feed/subscriptions', youtubeFixture);
+    await attachYouTubeMedia(page);
+    assert.equal(await isYouTubeOpen(page), false);
+    await navigateYouTube(page, '/watch?v=Fixture0001&list=FixturePlaylist&index=1');
+    await expectText(page, 'status', /Paused · 3.25×/);
+    const playerTraits = () => page.evaluate(`(() => {
+      const hosts = document.querySelectorAll('${youtubeHost}');
+      return [hosts.length, hosts[0].dataset.corner, hosts[0].dataset.theme, hosts[0].hasAttribute('data-compact'),
+        document.querySelector('video').paused];
+    })()`);
+    assert.deepEqual(await playerTraits(), [1, 'top-left', 'light', true, true]);
+    await control(page, 'close');
+    await navigateYouTube(page, '/watch?v=Fixture0001&list=FixturePlaylist&index=2');
+    await delay(200);
+    assert.equal(await isYouTubeOpen(page), false);
+    await navigateYouTube(page, '/watch?v=Fixture0002&list=FixturePlaylist&index=3');
+    await expectText(page, 'status', /Paused · 3.25×/);
+    assert.deepEqual(await playerTraits(), [1, 'top-left', 'light', true, true]);
+    await navigateYouTube(page, '/feed/subscriptions');
+    await until(async () => !await isYouTubeOpen(page), 'reader hidden on an unrelated YouTube route');
+  });
+
+  await t.test('YouTube dismissal survives refresh and the toolbar can reopen with auto-open disabled', async () => {
+    await worker.evaluate('chrome.storage.local.set({youtube:{},minimized:false,rate:2,corner:"bottom-right",theme:"dark"})');
+    const page = await chrome.page(youtubeURL, youtubeFixture, { toolbar: true });
+    await until(() => isYouTubeOpen(page), 'automatically open before refresh');
+    await page.evaluate('window.beforeReload = true');
+    await page.command('Page.reload');
+    await until(() => page.evaluate('!window.beforeReload && document.readyState === "complete"'), 'new document after refresh');
+    await until(() => isYouTubeOpen(page), 'automatically open after refresh');
+    await control(page, 'close');
+    await until(async () => !await isYouTubeOpen(page), 'closed reader');
+    const options = await chrome.extensionPage(`${extensionOrigin}/extension/options.html`);
+    await until(() => options.evaluate("document.querySelector('[name=autoOpen]')?.checked"), 'default YouTube preference rendered');
+    await page.evaluate('window.beforeReload = true');
+    await page.command('Page.reload');
+    await until(() => page.evaluate('!window.beforeReload && document.readyState === "complete"'), 'refreshed document');
+    await delay(250);
+    assert.equal(await isYouTubeOpen(page), false);
+    await click(options, '[name=autoOpen]');
+    await until(() => options.evaluate("document.querySelector('#youtube-status').textContent === 'YouTube preferences saved.'"), 'stored YouTube preference');
+    const disabled = await chrome.page(youtubeURL, youtubeFixture, { toolbar: true });
+    await attachYouTubeMedia(disabled);
+    await delay(250);
+    assert.equal(await isYouTubeOpen(disabled), false);
+    await toolbar(disabled);
+    await expectText(disabled, 'status', /Paused · 2×/);
+    await control(disabled, 'close');
+  });
+
+  await t.test('YouTube can keep speed and position changes local to one video', async () => {
+    await worker.evaluate('chrome.storage.local.set({youtube:{rememberRate:false,rememberCorner:false},rate:3,corner:"top-left",minimized:false})');
+    const page = await chrome.page(youtubeURL, youtubeFixture);
+    await attachYouTubeMedia(page);
+    await expectText(page, 'status', /Paused · 1×/);
+    await control(page, 'position');
+    assert.equal(await page.evaluate(`document.querySelector('${youtubeHost}').dataset.corner`), 'bottom-left');
+    await control(page, 'brainRot');
+    await expectText(page, 'status', /Paused · 4×/);
+    await control(page, 'transcriptReader');
+    await expectText(page, 'status', /Paused · 4× · Segment/);
+    await control(page, 'originalVideo');
+    await navigateYouTube(page, '/watch?v=Fixture0002');
+    await expectText(page, 'status', /Paused · 1×/);
+    assert.equal(await page.evaluate(`document.querySelector('${youtubeHost}').dataset.corner`), 'bottom-right');
+    const stored = await worker.evaluate("chrome.storage.local.get(['rate','corner'])");
+    assert.deepEqual(stored, { rate: 3, corner: 'top-left' });
+    await control(page, 'close');
+  });
+
+  await t.test('YouTube native controls work offline and the default Transcript Reader only connects on request', async () => {
+    const paid = premiumRequests.length;
+    const synthesis = requested.length;
+    await worker.evaluate('chrome.storage.local.set({youtube:{},rate:2,minimized:false,provider:"macos-say-wav-v1"})');
+    await stopService();
+    try {
+      const original = await chrome.page(youtubeURL, youtubeFixture);
+      await attachYouTubeMedia(original);
+      await expectText(original, 'status', /Paused · 2×/);
+      await control(original, 'settings');
+      await control(original, 'settings');
+      assert.equal(await read(original, 'error'), '');
+      await control(original, 'brainRot');
+      await expectText(original, 'status', /Paused · 4×/);
+      const pointer = await timelinePointer(original, 'native YouTube without the voice service');
+      await pointer('mousePressed', .5, true);
+      await pointer('mouseReleased', .5);
+      await until(() => original.evaluate('Math.abs(document.querySelector("video").currentTime - 16) < .15'), 'native seek offline');
+      await control(original, 'close');
+      await worker.evaluate('chrome.storage.local.set({youtube:{defaultMode:"transcriptReader"},rate:2,brainRotPreviousRate:null})');
+      const transcript = await chrome.page(youtubeURL, youtubeFixture);
+      await attachYouTubeMedia(transcript);
+      await expectText(transcript, 'status', /Load captions/);
+      assert.equal(await transcript.evaluate('document.querySelector("#captions").hidden'), true);
+      assert.equal(await transcript.evaluate('document.querySelector("video").paused'), true);
+      assert.equal(await read(transcript, 'error'), '');
+      await control(transcript, 'loadTranscript');
+      await expectText(transcript, 'error', /Cannot reach the local voice service.*npm run service -- start/);
+      await startService(port);
+      await control(transcript, 'retry');
+      await expectText(transcript, 'status', /Playing · 2× · Segment 1\/3/);
+      await control(transcript, 'close');
+      assert.ok(requested.length > synthesis, 'explicit retry recovered narration');
+      assert.equal(premiumRequests.length, paid);
+    } finally {
+      if (!service?.listening) await startService(port);
+      await worker.evaluate('chrome.storage.local.set({youtube:{},rate:2,brainRotPreviousRate:null,corner:"bottom-right"})');
+    }
+  });
+
+  const ordinary = `<!doctype html><title>Field notes</title>
+    <header>Repeated masthead</header><nav>Site navigation</nav>
+    <main><article><h1>Field notes</h1><p id="selection">Outside words. A <em>selected</em> sentence. More words.</p>
+    <p>The <em>second</em> sentence crosses formatting. The final sentence follows.</p>
+    <ol start="3"><li>Check the map.</li><li><p>Pack water.</p></li></ol>
+    <table><caption>Inventory</caption><tr><th>Item</th><th>Count</th></tr><tr><td>Notebook</td><td>2</td></tr></table>
+    <pre><code>let tide = 2;
+  tide += 1;</code></pre>
+    <p hidden>Hidden article text</p><p style="display:none">CSS hidden</p><p style="filter:blur(5px)">Blurred paywall text</p>
+    <details><summary>Expandable details</summary><p>Closed detail text</p></details>
+    <div style="height:20px;overflow:hidden;line-height:20px">Visible preview.<br>Clipped hidden text.</div>
+    <button type="button">Share this article</button></article><aside>Only in visible page mode.</aside>
+    <table><tr><td><table><tr><td></td><td></td></tr><tr><td></td><td>First layout row.</td></tr><tr><td><div>Second layout row.</div>
+    <div>Second row detail.</div></td></tr></table></td></tr></table></main>
+    <div class="advertisement">Ad placeholder</div><footer>Repeated footer</footer>`;
+  const webOrigin = 'https://notes.example';
+  const webHost = '[data-promptreader="web-player"]';
+  const webControl = (target, id) => click(target, `#${id}`, { shadow: 'web' });
+  const webState = (target, id) => read(target, id, 'web');
+  const webText = (target, id, expected) => until(async () => {
+    const text = await webState(target, id);
+    return expected instanceof RegExp ? expected.test(text) : text === expected;
+  }, `web player ${id}: ${expected}`);
+  const webProperty = (target, expression) => target.evaluate(
+    `(() => { const root = document.querySelector('${webHost}')?.shadowRoot; return root && (${expression}); })()`);
+  const activeId = () => worker.evaluate('chrome.tabs.query({active:true,currentWindow:true}).then(tabs => tabs[0]?.id)');
+  let web;
+
+  await t.test('ordinary pages require a real toolbar gesture before gaining access', async () => {
+    await worker.evaluate(`chrome.storage.local.set({provider:'macos-say-wav-v1', minimized: false, rate: 2,
+      brainRotPreviousRate: null})`);
+    web = await chrome.page(`${webOrigin}/article`, ordinary, { toolbar: true });
+    await web.command('Page.bringToFront');
+    const id = await activeId();
+    assert.equal(await web.evaluate(`document.querySelector('${webHost}') === null`), true);
+    await assert.rejects(worker.evaluate(`chrome.scripting.executeScript({
+      target: {tabId: ${id}}, func: () => document.title })`), /Cannot access|permission/i);
+    let before = requested.length;
+    await toolbar(web, 'open', { screenshot: 'm42-toolbar' });
+    await until(() => webProperty(web, `root.querySelector('.webpage-title').textContent === 'Field notes' &&
+      !root.querySelector('#selection').disabled`), 'webpage chooser');
+    assert.equal(await web.evaluate(`document.querySelectorAll('${webHost}').length`), 1);
+    if (storeScreenshots) {
+      const article = await chrome.page(`${webOrigin}/coastal-field-guide`, `<!doctype html>
+        <title>A field guide to coastal trails</title><style>
+        body{margin:0;background:#171719;color:#eee;font:19px/1.65 system-ui}
+        header{padding:28px 65px;border-bottom:1px solid #393c3f;color:#9de0c4;font-weight:650}
+        main{max-width:640px;margin:55px 65px}h1{font-size:56px;line-height:1.05;letter-spacing:-.045em}
+        p{color:#ccc}h2{margin-top:2rem}::highlight(promptreader-current-sentence){background:#417463;color:#fff}
+        </style><header>FIELD NOTES &nbsp; / &nbsp; OUTDOORS</header>
+        <main><article><h1>A field guide to coastal trails</h1>
+        <p>Start at low tide to see the pools before the shoreline fills again. The ridge path offers a wider view in the afternoon.</p>
+        <h2>Before you leave</h2><p>Bring a tide chart and a warm layer. Follow marked paths and give nesting birds room.</p>
+        <h2>Along the shore</h2><p>Look for rockweed and small anemones near the waterline. Leave shells where you find them.</p></article></main>`, { toolbar: true });
+      await toolbar(article, 'article');
+      await webText(article, 'status', /Playing/);
+      await storeCapture(article, '04-universal-web');
+      await webControl(article, 'close');
+      before = requested.length;
+    }
+    await toolbar(web);
+    assert.equal(requested.length, before);
+    assert.equal(await web.evaluate(`document.querySelectorAll('${webHost}').length`), 1);
+    const access = await worker.evaluate('chrome.runtime.getManifest()');
+    assert.deepEqual(access.host_permissions, ['http://127.0.0.1/*']);
+    assert.ok(!access.permissions.includes('tabs') && !access.permissions.includes('history'));
+    const commands = await worker.evaluate('chrome.commands.getAll()');
+    assert.ok(commands.find(item => item.name === 'open-reader')?.shortcut);
+    for (const mode of ['selection', 'article', 'page']) assert.ok(commands.some(item => item.name === `read-${mode}`));
+  });
+
+  await t.test('web extraction preserves ordered structures and excludes hidden or unrelated content', async () => {
+    const data = await worker.evaluate(`chrome.scripting.executeScript({ target:{tabId:${await activeId()}}, func: () => {
+      const extract = globalThis.promptReaderWebExtraction;
+      const article = extract.read(document, 'article');
+      return [article.text, extract.read(document, 'page').text];
+    }}).then(value => value[0].result)`);
+    assert.match(data[0], /# Field notes[\s\S]*A selected sentence\.[\s\S]*3\. Check the map\.[\s\S]*4\. Pack water\.[\s\S]*Item \| Count[\s\S]*Notebook \| 2[\s\S]*~~~\nlet tide = 2;\n  tide \+= 1;\n~~~[\s\S]*Expandable details[\s\S]*Visible preview/);
+    assert.doesNotMatch(data[0], /Only in visible page mode/);
+    assert.match(data[1], /Only in visible page mode\.\n\nFirst layout row\.\n\nSecond layout row\. Second row detail\./);
+    for (const value of data) assert.doesNotMatch(value, /Repeated masthead|Site navigation|Hidden article text|CSS hidden|Blurred paywall|Closed detail text|Clipped hidden text|Share this article|Ad placeholder|Repeated footer/);
+  });
+
+  await t.test('web selected text preserves boundaries and highlights active text across inline elements', async () => {
+    await web.evaluate(`(() => {
+      const p = document.querySelector('#selection');
+      const range = document.createRange();
+      range.setStart(p.firstChild, 'Outside words. '.length);
+      range.setEnd(p.lastChild, ' sentence.'.length);
+      getSelection().removeAllRanges(); getSelection().addRange(range);
+    })()`);
+    await webControl(web, 'selection');
+    await webText(web, 'segment', 'A selected sentence.');
+    await webText(web, 'status', /Playing · 2× · Segment 1\/1/);
+    assert.match(await webProperty(web, "root.querySelector('.webpage-title + p').textContent"), /notes\.example · Selected text/);
+    await until(() => web.evaluate(`[...(CSS.highlights.get('promptreader-current-sentence') || [])].map(r => r.toString()).join('') === 'A selected sentence.'`), 'selection range highlight');
+    await webControl(web, 'close');
+    assert.equal(await web.evaluate(`CSS.highlights.has('promptreader-current-sentence')`), false);
+  });
+
+  await t.test('web reader seeks at 4× with matching highlight and survives a tab switch and session handoff', async () => {
+    await toolbar(web);
+    await webControl(web, 'article');
+    await webText(web, 'status', /Playing.*Segment 1\//);
+    await webControl(web, 'brainRot');
+    await webText(web, 'status', /Playing · 4×/);
+    await webControl(web, 'toggle');
+    await webText(web, 'status', /Paused · 4×/);
+    await webProperty(web, "root.querySelector('input[type=range]').focus()");
+    await key(web, 'ArrowRight');
+    await webText(web, 'status', /Paused · 4× · Segment 2\//);
+    await webText(web, 'segment', 'Outside words.');
+    await until(() => web.evaluate(`[...(CSS.highlights.get('promptreader-current-sentence') || [])].map(r => r.toString()).join('') === 'Outside words.'`), 'seek highlight');
+    await webControl(web, 'replaySentence');
+    await webText(web, 'status', /Playing · 1\.5×/);
+    const other = await chrome.page('https://another.example/general', '<title>Another site</title><div>Secondary page reads here.</div>', { toolbar: true });
+    await webText(web, 'status', /Playing · 1\.5×/);
+    await toolbar(other);
+    await webText(web, 'status', /Playing · 1\.5×/);
+    await webControl(other, 'article');
+    await webText(other, 'status', /Playing · 4×[\s\S]*No main article found/);
+    await webText(web, 'status', /Paused[\s\S]*Playback moved to another tab/);
+    await webControl(web, 'toggle');
+    await webText(web, 'status', /Playing · 4× · Segment 2\//);
+    await webText(other, 'status', /Paused[\s\S]*Playback moved to another tab/);
+    await webControl(web, 'close');
+    await webControl(other, 'close');
+  });
+
+  await t.test('long dynamic web pages stay complete, and navigation clears consent and old content', async () => {
+    const page = await chrome.page(`${webOrigin}/dynamic`, '<title>Growing article</title><main></main>', { toolbar: true });
+    await toolbar(page);
+    await page.evaluate(`document.querySelector('main').innerHTML = '<article><h1>Live update</h1>' +
+      '<p>Starting content remains intact.</p>'.repeat(2500) + '<p>The unique final sentence remains intact.</p></article>'`);
+    await webControl(page, 'page');
+    await webText(page, 'status', /Playing.*Segment 1\/2502/);
+    await webControl(page, 'toggle');
+    await webText(page, 'status', /Paused/);
+    await webProperty(page, "root.querySelector('input[type=range]').focus()");
+    await key(page, 'End');
+    await webText(page, 'segment', 'The unique final sentence remains intact.');
+    await page.evaluate(`history.pushState({}, '', '/different'); document.querySelector('main').textContent = 'New route content.'`);
+    await until(() => page.evaluate(`!document.querySelector('${webHost}')`), 'old reader closed on SPA navigation');
+    await toolbar(page);
+    await webControl(page, 'page');
+    await webText(page, 'segment', 'New route content.');
+    await page.evaluate("document.querySelector('main').textContent = 'x'.repeat(1000001)");
+    await webControl(page, 'page');
+    await webText(page, 'error', /exceeds 1,000,000 characters.*shorter passage/);
+    await webText(page, 'segment', 'New route content.');
+    await page.evaluate(`document.body.insertAdjacentHTML('beforeend', '<dialog id="example-paywall">Access requires a subscription</dialog>');
+      document.querySelector('dialog').showModal()`);
+    await worker.evaluate(`chrome.tabs.sendMessage(${await activeId()}, {type: 'web-activate', mode: 'page'}, {frameId: 0})`);
+    await webText(page, 'error', /shows an access restriction/);
+    await page.evaluate("document.querySelector('dialog').close()");
+    await webControl(page, 'close');
+  });
+
+  await t.test('web reader blocks cloud synthesis until consent and Chrome pages show an actionable badge', async () => {
+    await worker.evaluate(`chrome.storage.local.set({provider:'elevenlabs', elevenVoice:'alba01', rate:2, brainRotPreviousRate:null})`);
+    const before = premiumRequests.length;
+    await toolbar(web);
+    await webControl(web, 'article');
+    await webText(web, 'status', /Allow ElevenLabs/);
+    assert.equal(premiumRequests.length, before);
+    assert.ok(await webProperty(web, "!root.querySelector('#allowCloud').hidden && root.querySelector('#toggle').disabled"));
+    await webControl(web, 'close');
+    await worker.evaluate(`chrome.storage.local.set({provider:'macos-say-wav-v1'})`);
+    const restricted = await chrome.extensionPage('chrome://version', { toolbar: true });
+    await toolbar(restricted, 'open', { restricted: true });
+    const id = await activeId();
+    await until(() => worker.evaluate(`chrome.action.getBadgeText({tabId:${id}}).then(text => text === '!')`), 'restricted-page badge');
+    assert.match(await worker.evaluate(`chrome.action.getTitle({tabId:${id}})`), /Chrome pages.*unavailable/);
+    assert.equal(await restricted.evaluate(`document.querySelector('${webHost}') === null`), true);
+  });
+
+  await t.test('Browser TTS coordinates Auto-read, webpage modes and YouTube narration across tabs without the backend', async () => {
+    await worker.evaluate(`chrome.storage.local.set({provider:'browser-tts', browserVoice:'', browserNetwork:false,
+      rate:2, minimized:false, youtube:{}, autoReadByProvider:{'browser-tts':true}})`);
+    await stopService();
+    try {
+      const chat = await chrome.page('https://chatgpt.com/c/browser-auto', autoFixture);
+      await openAutoPanel(chat, true, /Service: Browser voices ready/);
+      await addAnswer(chat, 'browser-auto', 'Browser automatic answer. It stays on the original turn.');
+      await finishAutoTurn(chat, 'browser-auto');
+      await expectText(chat, 'status', /Playing · 2×.*Segment 1\/2/);
+      const engine = await chrome.find(extensionOrigin + '/extension/offscreen.html', 'shared browser speech');
+      const website = await chrome.page('https://speech.example/reader',
+        '<title>Test page</title><article><h1>Web speech</h1><p id="target">Read this entire webpage sentence.</p></article>',
+        {toolbar:true});
+      await toolbar(website);
+      await webText(website, 'status', /Browser voices ready/);
+      await website.evaluate(`const range = document.createRange(); range.selectNodeContents(document.querySelector('#target'));
+        getSelection().addRange(range);`);
+      await webControl(website, 'selection');
+      await webText(website, 'status', /Playing · 2×/);
+      await expectText(chat, 'status', /Playback moved to another/);
+      await webControl(website, 'article');
+      await webText(website, 'segment', '# Web speech');
+      await webControl(website, 'page');
+      await webText(website, 'status', /Playing · 2×/);
+      const youtube = await chrome.page(youtubeURL, youtubeFixture);
+      await attachYouTubeMedia(youtube);
+      await expectText(youtube, 'status', /Paused · 2×/);
+      await control(youtube, 'transcriptReader');
+      await expectText(youtube, 'status', /Paused · 2×.*Segment 1\/3/);
+      await control(youtube, 'toggle');
+      await expectText(youtube, 'status', /Playing · 2×.*Segment 1\/3/);
+      assert.equal(await engine.evaluate('silentSpeech.current.text'), 'YouTube alpha begins.');
+      await webText(website, 'status', /Playback moved to another/);
+      assert.equal(await engine.evaluate('silentSpeech.maximum'), 1);
+      await control(youtube, 'close');
+      await webControl(website, 'close');
+      await control(chat, 'close');
+    } finally {
+      await startService(port);
+    }
+  });
+
+  await t.test('Browser TTS requires consent for network speech and offers a one-click offline fallback', async () => {
+    await worker.evaluate(`chrome.storage.local.set({provider:'macos-say-wav-v1',browserNetwork:false,browserVoice:''})`);
+    await stopService();
+    try {
+      const page = await chrome.page('https://chatgpt.com/c/browser-fallback', '<main>' +
+        testResponse('backend-down', '<p>Never send this automatically to a network voice.</p>') + '</main>');
+      await click(page, '#backend-down ' + speaker);
+      await expectText(page, 'error', /Cannot reach the local voice service/);
+      await control(page, 'browserFallback');
+      await expectText(page, 'status', /Browser voices ready/);
+      assert.equal(await field(page, 'provider'), 'browser-tts');
+      const optionText = () => page.evaluate(`[...document.querySelector('[data-promptreader="player"]').shadowRoot.querySelector('#voice').options].map(o => o.text)`);
+      assert.ok((await optionText()).some(label => label.includes('Fixture English · en-US · Local')));
+      assert.ok(!(await optionText()).some(label => label.includes('Fixture Network')));
+      await control(page, 'browserNetwork');
+      await until(async () => (await optionText()).some(label => label.includes('Fixture Network · en-GB · Network')), 'network consent applied');
+      await page.evaluate(`document.querySelector('[data-promptreader="player"]').shadowRoot.querySelector('#voiceSearch').focus()`);
+      for (const letter of 'network') await key(page, 'Key' + letter.toUpperCase(), { value: letter, text: letter });
+      await key(page, 'Enter');
+      await until(() => worker.evaluate('chrome.storage.local.get("browserVoice").then(c => c.browserVoice.startsWith("network:"))'), 'chosen network voice saved');
+      assert.equal(await page.evaluate(`document.querySelector('[data-promptreader="player"]').shadowRoot.querySelector('#autoRead').disabled`), true);
+      const engine = await chrome.find(extensionOrigin + '/extension/offscreen.html', 'browser voice engine');
+      const count = await engine.evaluate('silentSpeech.history.filter(item => item.voice === "Fixture Network").length');
+      await control(page, 'preview');
+      await until(async () => await engine.evaluate('silentSpeech.history.filter(item => item.voice === "Fixture Network").length') === count + 1,
+        'explicitly permitted network preview');
+      await control(page, 'browserNetwork');
+      await until(() => engine.evaluate('silentSpeech.current === undefined'), 'revocation stops pending network speech');
+      assert.ok(!(await optionText()).some(label => label.includes('Fixture Network')));
+      await control(page, 'close');
+    } finally {
+      await worker.evaluate(`chrome.storage.local.set({provider:'macos-say-wav-v1', browserNetwork:false, browserVoice:''})`);
+      await startService(port);
+    }
+  });
+
+  await t.test('reconnects after a network event and distinguishes an installed service from a missing model', async () => {
+    const providerView = await chrome.extensionPage(extensionOrigin + '/extension/welcome.html#providers');
+    await until(() => providerView.evaluate("document.querySelector('#browser-status')?.textContent.includes('discovered')"), 'provider page ready');
+    let workerVersion;
+    providerView.on('ServiceWorker.workerVersionUpdated', async ({ versions }) => {
+      workerVersion = versions.find(item => item.scriptURL === extensionOrigin + '/extension/worker.js')?.versionId ?? workerVersion;
+    });
+    await providerView.command('ServiceWorker.enable');
+    modelMissing = true;
+    try {
+      await click(providerView, '#check-service');
+      await until(() => providerView.evaluate(`document.querySelector('#mac-status').textContent === 'Service connected' &&
+        document.querySelector('#kokoro-status').textContent === 'Model or runtime missing'`), 'separate model and backend states');
+      await providerView.command('Emulation.setDeviceMetricsOverride', { width: 1050, height: 910, deviceScaleFactor: 1, mobile: false });
+      await providerView.evaluate('window.scrollTo(0,0)');
+      await capture(providerView, 'm42-provider-status');
+      await storeCapture(providerView, '05-browser-voices', 0.89);
+      await worker.evaluate("chrome.storage.local.set({provider: 'kokoro-v1.0-fp16', minimized: false})");
+      const page = await chrome.page('https://chatgpt.com/c/missing-model', '<main>' +
+        testResponse('no-model', '<p>Source remains available after model failure.</p>') + '</main>');
+      await click(page, '#no-model ' + speaker);
+      await expectText(page, 'error', /Kokoro is not installed.*Provider status/);
+      await control(page, 'browserFallback');
+      await expectText(page, 'status', /Browser voices ready/);
+      await control(page, 'close');
+      await worker.evaluate("chrome.storage.local.set({provider: 'macos-say-wav-v1'})");
+      const offline = await chrome.page('https://chatgpt.com/c/recover-m42', '<main>' +
+        testResponse('recover-m42', '<p>Recovery keeps this first sentence. The second stays queued.</p>') + '</main>');
+      await stopService();
+      await click(offline, '#recover-m42 ' + speaker);
+      await expectText(offline, 'error', /Cannot reach the local voice service/);
+      const requestsBefore = requested.length;
+      assert.ok(workerVersion, 'registered extension service worker');
+      await providerView.command('ServiceWorker.stopWorker', { versionId: workerVersion });
+      await startService(port);
+      await offline.evaluate("window.dispatchEvent(new Event('online'))");
+      await expectText(offline, 'status', /Local service connected/);
+      assert.equal(requested.length, requestsBefore);
+      await control(offline, 'toggle');
+      await expectText(offline, 'status', /Playing.*Segment 1\/2/);
+      assert.equal(requested.filter(item => item.text.includes('Recovery keeps this first sentence')).length, 1);
+      await control(offline, 'close');
+      worker = await chrome.find(extensionOrigin + '/extension/worker.js', 'restarted extension service worker');
+    } finally {
+      modelMissing = false;
+      if (!service?.listening) await startService(port);
+    }
+  });
+
+  if (storeNative) await t.test('the Store identity plays genuine macOS and Kokoro audio through the loopback service', async () => {
+    assert.ok(native && storeIdentity, 'Enable the native Chrome checks and use a Store-pinned source checkout.');
+    assert.equal(await worker.evaluate('chrome.runtime.id'), storeIdentity.id);
+    assert.equal((await residentKokoro.status()).state !== 'missing', true, 'An installed Kokoro kit is required.');
+    const input = [
+      ['macos-say-wav-v1', 'Store identity native probe.', 'macos'],
+      ['kokoro-v1.0-fp16', 'Store identity Kokoro probe.', 'kokoro'],
+    ];
+    const saved = await worker.evaluate("chrome.storage.local.get(['provider','voice','kokoroVoice','rate'])");
+    try {
+      for (const [provider, sentence, label] of input) {
+        await worker.evaluate(`chrome.storage.local.set(${JSON.stringify({ provider, voice: 'Samantha', kokoroVoice: 'af_heart', rate: 2 })})`);
+        const page = await chrome.page('https://chatgpt.com/c/store-' + label,
+          '<main>' + testResponse('store-response', '<p>' + sentence + '</p>') + '</main>');
+        await click(page, '#store-response ' + speaker);
+        await expectText(page, 'status', /Playing · 2× · Segment 1\/1/);
+        assert.equal(await read(page, 'segment'), sentence);
+        const audio = nativeAudio.get(label);
+        assert.ok(audio?.length > 5000, 'Native synthesis produced non-fixture audio.');
+        assert.equal(audio.subarray(0, 4).toString(), 'RIFF');
+        await control(page, 'close');
+      }
+    } finally {
+      await worker.evaluate(`chrome.storage.local.remove(['provider','voice','kokoroVoice','rate']).then(() => chrome.storage.local.set(${JSON.stringify(saved)}))`);
+    }
+  });
+
   await t.test('Chrome restart preserves settings and completed history stays silent without internet access', async t => {
-    await worker.evaluate(`chrome.storage.local.set({ provider: 'macos-say-wav-v1', rate: 3.5,
-      minimized: false, autoReadByProvider: { 'macos-say-wav-v1': true } })`);
+    await worker.evaluate(`chrome.storage.local.remove('provider').then(() => chrome.storage.local.set({ rate: 3.5,
+      minimized: true, corner:'top-right', youtube:{defaultMode:'transcriptReader'}, autoReadByProvider: { 'macos-say-wav-v1': true } }))`);
     const requestsBefore = requested.length;
     await chrome.close();
+    const manifestFile = join(unpacked, 'manifest.json');
+    const manifest = JSON.parse(await readFile(manifestFile, 'utf8'));
+    const [major, minor, patch] = manifest.version.split('.').map(Number);
+    await writeFile(manifestFile, JSON.stringify({ ...manifest, version: `${major}.${minor}.${patch + 1}` }));
     const restarted = await startChrome(resolve(binary), join(directory, 'profile'), unpacked);
     t.after(() => restarted.close());
+    const reopenedVideo = await restarted.page(youtubeURL, youtubeFixture);
+    await until(() => isYouTubeOpen(reopenedVideo), 'YouTube auto-open after restart');
+    await expectText(reopenedVideo, 'status', /Load captions/);
+    assert.equal(await reopenedVideo.evaluate(`document.querySelector('${youtubeHost}').hasAttribute('data-compact')`), true);
+    assert.equal(await reopenedVideo.evaluate(`document.querySelector('${youtubeHost}').dataset.corner`), 'top-right');
+    await control(reopenedVideo, 'close');
+    const restartedWorker = await restarted.find(`${extensionOrigin}/extension/worker.js`, 'restarted worker');
+    assert.deepEqual(await restartedWorker.evaluate("chrome.storage.local.get(['onboarding','provider','rate'])"),
+      { onboarding: 'completed', provider: 'macos-say-wav-v1', rate: 3.5 });
+    assert.equal(await restartedWorker.evaluate(`chrome.tabs.query({}).then(tabs => tabs.some(tab =>
+      tab.url === ${JSON.stringify(extensionOrigin + '/extension/welcome.html')}))`), false);
+    await restartedWorker.evaluate('chrome.storage.local.set({minimized:false})');
     const fresh = await restarted.page('https://chatgpt.com/c/restarted',
       `<!doctype html><main>${testResponse('old', '<p>Already complete after restart.</p>')}</main>`);
     await until(async () => await countButtons(fresh) === 1, 'reader restored after restarting Chrome');

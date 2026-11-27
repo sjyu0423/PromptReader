@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>PromptReader toolbar</title>
+  <link rel="stylesheet" href="./setup.css">
+  <script type="module" src="./popup.js"></script>
+</head>
+<body class="toolbar">
+  <main>
+    <header class="brand"><img src="../public/brand/icon-32.png" width="26" height="26" alt=""><span>PromptReader</span></header>
+    <div class="toolbar-actions">
+      <button class="primary" disabled data-mode="open">Open player</button>
+      <button disabled data-mode="selection">Read selected text</button>
+      <button disabled data-mode="article">Read main article</button>
+      <button disabled data-mode="page">Read visible page</button>
+    </div>
+    <p class="feedback" id="toolbar-status" role="status"></p>
+    <nav aria-label="PromptReader links">
+      <a href="./options.html" target="_blank">Settings</a>
+      <a href="./welcome.html#providers" target="_blank">Provider status</a>
+      <a href="./welcome.html#reading-title" target="_blank">Help &amp; install</a>
+    </nav>
+  </main>
+</body>
+</html>

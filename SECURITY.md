@@ -5,9 +5,10 @@ Report vulnerabilities using **Security → Advisories → Report a vulnerabilit
 ## Trust boundaries
 
 - The service binds to IPv4 loopback. Host and Origin validation blocks ordinary website access. Local native processes can forge headers. Run the service in a trusted macOS user session.
+- Chrome Browser TTS sends text only to an explicitly selected Chrome voice. Local voices are the default. Network voices require explicit opt-in and manual playback.
 - macOS speech and Kokoro process source text locally. The optional Kokoro installer contacts upstream package and model sources and verifies downloads. PromptReader adds no telemetry.
 - The audio cache contains audible source content. The service stores it under a private user data directory. Use **Settings → Audio cache** to clear it or disable disk persistence. OS backups may retain old data.
-- Experimental ElevenLabs is off until enabled in the service. It sends text selected for cloud synthesis, and its key stays in macOS Keychain. Use a restricted, separately managed API key with credit limits if you opt in.
-- Chrome permissions cover ChatGPT and YouTube content scripts, local storage, context menus, the offscreen playback document, and loopback speech requests.
+- Experimental ElevenLabs is off until enabled in the service. It sends text selected for cloud synthesis, and its key stays in macOS Keychain. Webpage reading requires explicit approval on the current page before using ElevenLabs. Use a restricted, separately managed API key with credit limits if you opt in.
+- Chrome permissions cover ChatGPT and YouTube content scripts, local storage, context menus, the offscreen playback document, and loopback speech requests. Ordinary websites use temporary `activeTab` access and on-demand script injection. The worker checks the active document before accepting webpage requests. It keeps no browsing history or persistent webpage text.
 
 See [release verification](RELEASE_READINESS.md) for the audit findings.

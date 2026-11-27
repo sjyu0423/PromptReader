@@ -17,6 +17,7 @@
 body { margin: 0; color: var(--text); background: var(--bg); }
 main { width: min(47rem, 100%); margin: auto; padding: clamp(1rem, 5vw, 3.25rem); }
 h1 { margin: 0 0 .3rem; font-size: 1.85rem; letter-spacing: -.04em; line-height: 1.2; }
+a { color: var(--focus); text-underline-offset: .2em; }
 p { color: var(--subtle); margin: 0 0 1.25rem; }
 form { background: var(--panel); border: 1px solid var(--line); border-radius: 1rem; padding: 1rem; }
 #bindings { display: grid; gap: .6rem; margin-bottom: 1rem; }
@@ -28,3 +29,8 @@ button:hover { filter: brightness(.91); }
 :is(select, button):focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 #status { margin-top: .8rem; }
 @media (max-width: 360px) { label { grid-template-columns: minmax(0,1fr); } }
+
+#youtube-preferences { display: grid; gap: .6rem; }
+#youtube-preferences input[type="checkbox"] { justify-self: start; }
+#status:empty, #youtube-status:empty { display: none; }
+#youtube-status { margin-top: .8rem; }

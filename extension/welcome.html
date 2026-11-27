@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Welcome to PromptReader</title>
+  <link rel="icon" href="../public/brand/icon-32.png">
+  <link rel="stylesheet" href="./setup.css">
+  <script type="module" src="./welcome.js"></script>
+</head>
+<body>
+  <main class="welcome">
+    <header class="brand"><img src="../public/brand/icon-48.png" width="40" height="40" alt=""><span>PromptReader</span><a href="#providers">Provider status</a></header>
+    <section class="intro" aria-labelledby="welcome-title">
+      <div>
+        <h1 id="welcome-title">Listen at your pace.</h1>
+        <p>Read ChatGPT answers, YouTube transcripts, and webpages aloud. Browser TTS is ready to use with local voices from Chrome.</p>
+      </div>
+      <div class="settings-card" aria-label="Initial reading preferences">
+        <div class="field"><label for="voice">Browser voice</label><select id="voice" disabled><option>Finding local voices…</option></select><button id="preview" disabled>Preview</button></div>
+        <div class="field speed"><label for="speed">Starting speed</label><select id="speed" disabled></select></div>
+        <p class="hint"><strong>Brain Rot Mode</strong> jumps to 4× and back from the player.</p>
+        <div class="actions"><button class="primary" id="complete">Get started</button><button id="skip">Skip</button></div>
+        <p role="status" class="feedback" id="setup-status"></p>
+      </div>
+    </section>
+    <section class="reading" aria-labelledby="reading-title">
+      <h2 id="reading-title">Start reading</h2>
+      <div class="guide">
+        <div><h3>ChatGPT</h3><p>Click the speaker beside an answer, or open the player for Auto-read.</p></div>
+        <div><h3>YouTube</h3><p>The player opens on watch pages. Choose Transcript Reader to hear timed captions.</p></div>
+        <div><h3>Webpages</h3><p>Open the toolbar and choose a selection, the main article, or the visible page.</p></div>
+      </div>
+    </section>
+    <section class="provider-section" id="providers" aria-labelledby="providers-title">
+      <div class="section-head"><h2 id="providers-title">Provider status</h2><button id="check-service">Check local service</button></div>
+      <div class="provider-list">
+        <article><h3>Browser TTS <span id="browser-status" role="status">Checking voices…</span></h3><p>Use local Chrome voices without installing the speech service.</p><button id="check-voices">Refresh voices</button></article>
+        <article><h3>macOS <span id="mac-status" role="status">Service not checked</span></h3><p>From the PromptReader source folder, run <code>./install.sh --start</code>. For an existing installation, use <code>npm run service -- start</code>.</p></article>
+        <article><h3>Kokoro <span id="kokoro-status" role="status">Model not checked</span></h3><p>Optional local neural speech for Apple Silicon. Run <code>./install.sh --kokoro --start</code> to install Python dependencies and download a checksum-verified model and voice pack. Allow several hundred MB for the assets and runtime.</p></article>
+        <article><h3>ElevenLabs <span>Experimental · off by default</span></h3><p>Optional cloud speech sends selected text to ElevenLabs and can use credits. Setup requires explicit opt-in and your own API key.</p></article>
+      </div>
+      <p id="service-message" class="feedback" role="status"></p>
+    </section>
+    <footer><p>Local voices process text on your device. Ordinary webpages are read only on request. PromptReader adds no telemetry.</p><a href="https://github.com/sjyu0423/PromptReader/blob/main/docs/USER_GUIDE.md" target="_blank" rel="noopener noreferrer">Installation guide</a></footer>
+  </main>
+</body>
+</html>

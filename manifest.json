@@ -1,8 +1,9 @@
 {
   "manifest_version": 3,
-  "name": "PromptReader",
-  "description": "Read ChatGPT and YouTube transcripts aloud or control original YouTube playback.",
-  "version": "1.0.0",
+  "name": "PromptReader — AI & Web Text to Speech",
+  "short_name": "PromptReader",
+  "description": "Read webpages, ChatGPT responses and YouTube transcripts aloud or control original YouTube playback.",
+  "version": "1.2.2",
   "icons": {
     "16": "public/brand/icon-16.png",
     "32": "public/brand/icon-32.png",
@@ -12,6 +13,8 @@
   "minimum_chrome_version": "123",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAuyQmPm7QhojpQ4XXT/vJmVCneA0NJEdSX35BQ0GYY3C7/+KCIeXFE8uJMtAAME4kdut2Mo4OU6OcoA7q+w8FOg9BeNKLRZOyyTRJmmpjgtdbX7z4FpodxnH5DD+CLq+4fW1yGCO7fd4uE+hw4njslYePP7Eza9WlJ60boKYht04kL5pcLfkw3DiicMrvfxq26EulD4C6mMa5CxsXpfmF4+yJ0lNH4FwBYM60oip3wmpqw9vTJy4W4V66l5lWcF8MQI3us+HP1AOKKYfjdViaJAZkzDiCxAi2WETmP0b3wc5n4YcCfiITDFhPST+kQq2l5CE/MQYAklZ9xv5pckp0EwIDAQAB",
   "permissions": [
+    "activeTab",
+    "scripting",
     "contextMenus",
     "offscreen",
     "storage"
@@ -25,6 +28,7 @@
   },
   "action": {
     "default_title": "PromptReader · Open player",
+    "default_popup": "extension/popup.html",
     "default_icon": {
       "16": "public/brand/icon-16.png",
       "32": "public/brand/icon-32.png"
@@ -53,7 +57,9 @@
       "run_at": "document_idle"
     },
     {
-      "matches": ["https://www.youtube.com/*"],
+      "matches": [
+        "https://www.youtube.com/*"
+      ],
       "js": [
         "extension/content/shortcuts.js",
         "public/core/timeline.js",
@@ -61,11 +67,31 @@
         "extension/youtube/transcript.js",
         "extension/youtube/content.js"
       ],
-      "css": ["extension/content/host.css"],
+      "css": [
+        "extension/content/host.css"
+      ],
       "run_at": "document_idle"
     }
   ],
   "content_security_policy": {
     "extension_pages": "script-src 'self'; object-src 'none'; connect-src 'self' http://127.0.0.1:4173; media-src 'self' blob:;"
+  },
+  "commands": {
+    "open-reader": {
+      "suggested_key": {
+        "default": "Ctrl+Shift+Y",
+        "mac": "MacCtrl+Shift+Y"
+      },
+      "description": "Open PromptReader or read the latest ChatGPT response"
+    },
+    "read-selection": {
+      "description": "PromptReader: read selected webpage text"
+    },
+    "read-article": {
+      "description": "PromptReader: read the main article"
+    },
+    "read-page": {
+      "description": "PromptReader: read visible page content"
+    }
   }
 }

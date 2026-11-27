@@ -3,20 +3,36 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>PromptReader shortcuts</title>
+  <title>PromptReader settings</title>
   <link rel="icon" type="image/png" href="../public/brand/icon-32.png">
   <link rel="stylesheet" href="./options.css">
   <script type="module" src="./options.js"></script>
 </head>
 <body>
   <main>
-    <h1>PromptReader shortcuts</h1>
-    <p>Shortcuts work on ChatGPT and YouTube outside editable fields. Each shortcut uses Option on macOS.</p>
-    <form>
+    <h1>PromptReader settings</h1>
+    <p><a href="./welcome.html">Open welcome page</a> · <a href="./welcome.html#providers">Provider status &amp; setup</a></p>
+    <p>Use Chrome’s extension shortcuts to open PromptReader on any supported site or bind keys to the three webpage reading modes.</p>
+    <p><button id="chrome-shortcuts" type="button">Open Chrome extension shortcuts</button></p>
+    <p>The Option shortcuts below work outside editable fields on ChatGPT, YouTube and an open webpage player.</p>
+    <form id="shortcuts">
       <div id="bindings"></div>
       <button>Save shortcuts</button> <button id="reset" type="button">Restore defaults</button>
     </form>
     <p role="status" id="status"></p>
+    <h2>YouTube</h2>
+    <form id="youtube-preferences" aria-label="YouTube preferences">
+      <label>Automatically open PromptReader on YouTube <input name="autoOpen" type="checkbox"></label>
+      <label>Remember playback speed <input name="rememberRate" type="checkbox"></label>
+      <label>Remember player position <input name="rememberCorner" type="checkbox"></label>
+      <label>Default mode
+        <select name="defaultMode">
+          <option value="originalVideo">Original Video</option>
+          <option value="transcriptReader">Transcript Reader</option>
+        </select>
+      </label>
+    </form>
+    <p role="status" id="youtube-status"></p>
   </main>
 </body>
 </html>

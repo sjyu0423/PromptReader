@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { MAX_SEGMENT_LENGTH } from '../public/core/segmentation.js';
 import { KOKORO, MACOS } from '../public/core/voices.js';
 import { SpeechError } from './elevenlabs.js';
-import { extensionOrigin } from './extension-origin.js';
+import { extensionOrigins } from './extension-origin.js';
 import metadata from '../package.json' with { type: 'json' };
 
 const mimeTypes = { html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8', css: 'text/css; charset=utf-8', png: 'image/png' };
@@ -57,10 +57,11 @@ export function createReaderServer(provider, speech) {
     const speechAction = extensionSpeech ?? localSpeech;
     const isExtension = path === '/api/extension/voices' || path === '/api/extension/synthesize' || extensionSpeech;
     if (isExtension) {
-      if (request.headers.origin !== extensionOrigin) {
+      const origin = request.headers.origin;
+      if (!extensionOrigins.includes(origin)) {
         return json(response, 403, { error: 'The PromptReader Chrome extension origin is required.' });
       }
-      response.setHeader('Access-Control-Allow-Origin', extensionOrigin);
+      response.setHeader('Access-Control-Allow-Origin', origin);
       response.setHeader('Vary', 'Origin');
       response.setHeader('Access-Control-Expose-Headers', 'X-PromptReader-Cache');
       if (request.method === 'OPTIONS') {

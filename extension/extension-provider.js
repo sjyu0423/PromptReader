@@ -1,4 +1,6 @@
-import { ELEVEN, KOKORO, MACOS } from '../public/core/voices.js';
+import { BROWSER, ELEVEN, KOKORO, MACOS } from '../public/core/voices.js';
+
+import { retryConnection } from './recovery.js';
 
 const SERVICE = 'http://127.0.0.1:4173';
 export const START_SERVICE = 'From your PromptReader source folder, run npm run service -- start.';
@@ -19,7 +21,12 @@ export function chooseVoice(voices, preferred, provider) {
   return (voices.find(voice => voice.id.startsWith('Samantha')) ?? voices[0])?.id ?? '';
 }
 
-export class VoiceConnectionError extends Error {}
+export class VoiceConnectionError extends Error {
+  constructor(message, { kind = 'offline', cause } = {}) {
+    super(message, { cause });
+    this.kind = kind;
+  }
+}
 
 async function request(path, signal, payload) {
   let response;
@@ -40,11 +47,11 @@ async function request(path, signal, payload) {
   }
   if (response.ok) return response;
   const details = await response.json().catch(() => ({}));
-  if (response.status === 404 || response.status === 403 && !path.startsWith('speech/')) {
+  if (response.status === 404 || response.status === 403 && (!path.startsWith('speech/') || path === 'speech/kokoro-status')) {
     const reason = response.status === 403
-      ? 'The speech service rejected this extension. Reload PromptReader from the source folder and restart the service.'
+      ? 'The local service rejected this extension. Load PromptReader from the same source folder and restart the service.'
       : 'The local service does not have the extension API. Restart it from the updated repository.';
-    throw new VoiceConnectionError(`${reason} ${START_SERVICE}`);
+    throw new VoiceConnectionError(`${reason} ${START_SERVICE}`, { kind: 'incompatible' });
   }
   const error = new Error(details.error || `Local voice service returned HTTP ${response.status}.`);
   error.status = response.status;
@@ -52,8 +59,9 @@ async function request(path, signal, payload) {
   throw error;
 }
 
-async function voices(path, payload) {
-  const response = await request(path, AbortSignal.timeout(15000), payload);
+async function voices(path, payload, signal) {
+  const timeout = AbortSignal.timeout(path === 'voices' ? 2500 : 15000);
+  const response = await request(path, signal ? AbortSignal.any([signal, timeout]) : timeout, payload);
   const result = await response.json().catch(() => null);
   if (!Array.isArray(result) || result.some(voice =>
     typeof voice?.id !== 'string' || !voice.id.trim() || typeof voice.language !== 'string')) {
@@ -68,7 +76,7 @@ export async function serviceAction(action, payload) {
 
 export const extensionProvider = {
   id: MACOS, billing: 'local',
-  listVoices: () => voices('voices'),
+  listVoices: (_refresh, signal) => voices('voices', undefined, signal),
 };
 
 export const elevenProvider = {
@@ -78,12 +86,60 @@ export const elevenProvider = {
 
 const kokoroProvider = {
   id: KOKORO, billing: 'local',
-  listVoices: () => voices('speech/voices', { provider: KOKORO }),
+  listVoices: (_refresh, signal) => voices('speech/voices', { provider: KOKORO }, signal),
 };
 
+const browserProvider = { id: BROWSER, billing: 'local' };
+
 export function providerFor(id) {
+  if (id === BROWSER) return browserProvider;
   if (id === KOKORO) return kokoroProvider;
   return id === ELEVEN ? elevenProvider : extensionProvider;
+}
+
+export async function kokoroStatus(signal) {
+  const timeout = AbortSignal.timeout(1800);
+  const response = await request('speech/kokoro-status', signal ? AbortSignal.any([signal, timeout]) : timeout);
+  const status = await response.json().catch(() => null);
+  if (!['installed', 'missing', 'loading', 'ready', 'error', 'unavailable'].includes(status?.state)) {
+    throw new VoiceConnectionError('The service did not return PromptReader model status. Restart it from the updated source folder.', { kind: 'incompatible' });
+  }
+  return status;
+}
+
+export function connectedVoices(provider, { refresh = false, signal } = {}) {
+  if (provider === ELEVEN) return elevenProvider.listVoices(refresh);
+  return retryConnection(async () => {
+    if (provider === KOKORO) {
+      const status = await kokoroStatus(signal);
+      if (['missing', 'unavailable'].includes(status.state)) {
+        throw new VoiceConnectionError('Kokoro is not installed. Open Provider status for setup, or choose Browser TTS.',
+          { kind: 'model-unavailable' });
+      }
+    }
+    try {
+      return await providerFor(provider).listVoices(refresh, signal);
+    } catch (error) {
+      if (provider === KOKORO && error.status === 503) {
+        const status = await kokoroStatus(signal);
+        if (['error', 'missing'].includes(status.state)) {
+          throw new VoiceConnectionError(status.message || 'Kokoro could not load. Verify the model or choose Browser TTS.',
+            { kind: 'model-unavailable' });
+        }
+      }
+      throw error;
+    }
+  }, signal);
+}
+
+export async function inspectLocalService(signal) {
+  try {
+    // This existing origin-checked endpoint inspects installation files without loading the model.
+    const kokoro = await retryConnection(() => kokoroStatus(signal), signal);
+    return { connection: 'connected', kokoro };
+  } catch (error) {
+    return { connection: error.kind ?? 'incompatible', error: error.message };
+  }
 }
 
 export function synthesisProvider(config, session, { approved, onAudio } = {}) {
