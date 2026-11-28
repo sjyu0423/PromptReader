@@ -1,10 +1,11 @@
 import { speechText } from '../public/core/speech-text.js';
 export { speechText } from '../public/core/speech-text.js';
 import { execFile } from 'node:child_process';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
+import { readPrivateFile } from './paths.js';
 import { MAX_SEGMENT_LENGTH } from '../public/core/segmentation.js';
 
 const exec = promisify(execFile);
@@ -55,7 +56,7 @@ export class MacOSProvider {
       await exec(SAY, ['-v', voice, '-r', String(BASE_RATE), '--file-format=WAVE',
         '--data-format=LEI16@22050', '-f', input, '-o', output],
       { timeout: 25_000, signal });
-      const wav = await readFile(output);
+      const wav = await readPrivateFile(output, 5 * 1024 * 1024);
       if (!wavDuration(wav)) throw new Error('macOS returned a WAV with no samples. Try another voice.');
       return wav;
     } finally {

@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.2.3 security release
+
+- Require per-installation pairing and authenticated encryption for extension-to-service speech and settings.
+- Gate paid Auto-read on a trusted submission, suppress ambiguous duplicate charges, and omit upstream error text from diagnostics.
+- Limit local requests and worker output. Protect cache paths, isolate standalone cache entries, and add configurable idle expiry.
+
 ## 1.2.2
 
 - Build an allowlisted Chrome Web Store ZIP with reproducible bytes, SHA-256 and a file inventory.

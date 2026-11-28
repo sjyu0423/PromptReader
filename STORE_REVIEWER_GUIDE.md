@@ -1,6 +1,6 @@
 # PromptReader Chrome Web Store reviewer guide
 
-**The standalone test uses Chrome and an installed local system voice.** It requires no PromptReader account, Node.js, Python, Kokoro, local speech service, API key or purchases. Use desktop Chrome on macOS for the verified configuration.
+**The standalone test uses Chrome and an installed local system voice.** It requires no PromptReader account, Node.js, Python, Kokoro, local speech service, pairing code, API key or purchases. Use desktop Chrome on macOS for the verified configuration.
 
 ## Fastest test
 
@@ -17,3 +17,5 @@
 - **YouTube** · Visit a public desktop watch page with timed captions. The panel opens in **Original Video** without starting the video. Play or seek using the panel and try changing the speed. Switch to **Transcript Reader** and load captions. If needed, expand the description, choose **Show transcript**, and enable timestamps. Some videos do not expose captions. Original Video mode stays available without a voice service.
 
 The separately installed macOS and Kokoro providers and experimental ElevenLabs are optional. Offline Browser TTS and YouTube video controls remain available while the service is stopped. There is no shared reviewer login. [Public privacy policy](https://github.com/sjyu0423/PromptReader/blob/main/PRIVACY.md)
+
+For 1.2.3, pairing is limited to separately installed speech providers. On the default Browser TTS path, skip pairing and use the steps above. The pair form is in Settings for users who have installed the service. [Optional upgrade and pairing guide](UPGRADE_1.2.3.md)

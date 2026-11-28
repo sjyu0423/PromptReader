@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import { access, stat } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import { createInterface } from 'node:readline';
+import { Transform } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { SpeechError } from './elevenlabs.js';
 import { kokoroPaths } from './kokoro-paths.js';
@@ -10,6 +11,7 @@ import { wavDuration } from './macos-provider.js';
 const WORKER = fileURLToPath(new URL('./kokoro-worker.py', import.meta.url));
 const SETUP = 'Run npm run setup:kokoro -- --download from the PromptReader repository, then select Check service or use macOS speech.';
 const MAX_WAV_BYTES = 5 * 1024 * 1024;
+const MAX_FRAME_BYTES = Math.ceil(MAX_WAV_BYTES / 3) * 4 + 128;
 const voiceDescriptions = {
   af_heart: 'Recommended starting point for technical narration',
   af_bella: 'American English narration alternative',
@@ -90,7 +92,23 @@ export class KokoroProvider {
     });
     session.child = child;
     child.stderr.resume();
-    const lines = createInterface({ input: child.stdout });
+    let lineBytes = 0;
+    const bounded = new Transform({
+      transform(chunk, _encoding, done) {
+        let start = 0;
+        while (start < chunk.length) {
+          const end = chunk.indexOf(10, start);
+          lineBytes += (end < 0 ? chunk.length : end) - start;
+          if (lineBytes > MAX_FRAME_BYTES) return done(new Error('Oversized worker frame.'));
+          if (end < 0) break;
+          lineBytes = 0;
+          start = end + 1;
+        }
+        done(null, chunk);
+      },
+    });
+    const lines = createInterface({ input: bounded });
+    child.stdout.pipe(bounded);
     return new Promise((resolve, reject) => {
       const fail = error => {
         if (this.#session !== session) return;
@@ -108,10 +126,10 @@ export class KokoroProvider {
       child.on('error', () => fail(workerError(`Kokoro could not start Python. ${SETUP}`)));
       child.on('close', exited);
       child.stdin.on('error', exited);
+      lines.on('error', () => fail(workerError('The Kokoro worker returned an oversized response.')));
       lines.on('line', line => {
         let frame;
         try {
-          if (line.length > Math.ceil(MAX_WAV_BYTES / 3) * 4 + 128) throw new Error();
           frame = JSON.parse(line);
           if (!frame || typeof frame !== 'object') throw new Error();
         } catch {

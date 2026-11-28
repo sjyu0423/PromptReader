@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
+import { createPairing } from '../server/pairing.js';
+import { pairedRequest, pairingKey } from '../extension/pairing.js';
 import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -127,6 +130,8 @@ test('Manifest V3 extension with simulated ChatGPT in headless Chrome', { timeou
       return new Response(mockedPCM, { headers: { 'Content-Type': 'audio/pcm', 'character-cost': '3' } });
     },
   });
+  const code = randomBytes(32).toString('base64url');
+  const clientKey = await pairingKey(code);
   let service;
   let modelMissing = false;
   let emptyVoiceInventory = false;
@@ -170,8 +175,8 @@ test('Manifest V3 extension with simulated ChatGPT in headless Chrome', { timeou
     },
   };
   async function startService(port = 0) {
-    const speech = new SpeechService(provider, { eleven, kokoro, directory: join(directory, 'speech') });
-    service = createReaderServer(provider, speech).listen(port, '127.0.0.1');
+    const speech = new SpeechService(provider, { eleven, elevenEnabled: true, kokoro, directory: join(directory, 'speech') });
+    service = createReaderServer(provider, speech, { pairing: await createPairing(code) }).listen(port, '127.0.0.1');
     await once(service, 'listening');
     return service.address().port;
   }
@@ -187,6 +192,16 @@ test('Manifest V3 extension with simulated ChatGPT in headless Chrome', { timeou
   const tab = await chrome.page('https://chatgpt.com/c/fixture', fixture);
   let worker = await chrome.find(`${extensionOrigin}/extension/worker.js`, 'registered extension service worker');
   await until(async () => (await countButtons(tab)) === 2, 'two initial speaker buttons');
+
+  const pairingPage = await chrome.extensionPage(extensionOrigin + '/extension/options.html');
+  await until(() => pairingPage.evaluate("document.querySelector('#pairing-status')?.textContent === 'Service not paired.'"),
+    'no default local pairing');
+  await pairingPage.evaluate(`document.querySelector('[name=code]').value = ${JSON.stringify(code)}`);
+  await click(pairingPage, '#service-pairing button[type=submit], #service-pairing button:not([type])');
+  await until(() => pairingPage.evaluate("document.querySelector('#pairing-status')?.textContent === 'Local service authenticated and paired.'"),
+    'real extension pairing');
+  const extensionStorage = await worker.evaluate('chrome.storage.local.get(null).then(JSON.stringify)');
+  assert.ok(!extensionStorage.includes(code), 'pairing material is absent from exportable chrome.storage settings');
 
   async function toolbar(page, mode = 'open', { restricted = false, screenshot } = {}) {
     await chrome.triggerAction(page, new URL(extensionOrigin).hostname);
@@ -499,6 +514,7 @@ test('Manifest V3 extension with simulated ChatGPT in headless Chrome', { timeou
     await until(() => options.evaluate('document.querySelectorAll("#shortcuts select").length === 7'), 'shortcut settings');
     await options.evaluate(`document.querySelector('[name="latest"]').value = 'KeyL';
       document.querySelector('[name="brainRot"]').value = 'KeyG';
+      document.querySelector('form').addEventListener('submit', event => event.preventDefault(), {once:true});
       document.querySelector('form').requestSubmit();`);
     await until(() => worker.evaluate('chrome.storage.local.get("shortcuts").then(x => x.shortcuts?.latest === "KeyL" && x.shortcuts?.brainRot === "KeyG")'),
       'custom shortcut saved');
@@ -884,6 +900,8 @@ test('Manifest V3 extension with simulated ChatGPT in headless Chrome', { timeou
       'streaming regeneration observed');
     await finishAutoTurn(page, 'rapid-second');
     await expectText(page, 'segment', 'A regenerated answer replaces the previous version.');
+    await until(() => requestedText('A regenerated answer replaces the previous version').length > 0,
+      'regenerated answer accepted by the authenticated service');
     assert.equal(requestedText('A regenerated answer replaces the previous version').length, 1);
   });
 
@@ -892,9 +910,8 @@ test('Manifest V3 extension with simulated ChatGPT in headless Chrome', { timeou
     await key(page, /[0-9]/.test(letter) ? `Digit${letter}` : `Key${letter.toUpperCase()}`, { value: letter, text: letter });
   };
   const configure = async body => {
-    const result = await fetch(`http://127.0.0.1:${port}/api/extension/speech/configure`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json', Origin: extensionOrigin }, body: JSON.stringify(body),
-    });
+    const result = await pairedRequest(`http://127.0.0.1:${port}`, extensionOrigin, clientKey, 'speech/configure',
+      body, AbortSignal.timeout(10000));
     assert.equal(result.status, 200);
   };
 
@@ -976,6 +993,15 @@ test('Manifest V3 extension with simulated ChatGPT in headless Chrome', { timeou
       'explicit paid opt-in');
     assert.equal(premiumRequests.length, 1, 'enabling Auto-read does not backfill completed turns');
 
+    await page.evaluate(`document.querySelector('form button').click();
+      document.querySelector('form').addEventListener('submit', event => event.preventDefault(), {once:true});
+      document.querySelector('form').requestSubmit();
+      document.querySelector('[data-promptreader="player"]').shadowRoot.querySelector('#preview').click();`);
+    await addAnswer(page, 'paid-dom-only', 'DOM changes cannot initiate paid synthesis.');
+    await finishAutoTurn(page, 'paid-dom-only');
+    await delay(425);
+    assert.equal(premiumRequests.length, 1, 'untrusted clicks, submit and mutations do not spend credits');
+    await click(page, 'form button');
     await addAnswer(page, 'paid-reading', 'Premium <strong>first sentence.</strong> Another premium sentence.');
     await finishAutoTurn(page, 'paid-reading');
     await expectText(page, 'status', /Playing · 2× · Segment 1\/2/);
@@ -1031,13 +1057,14 @@ test('Manifest V3 extension with simulated ChatGPT in headless Chrome', { timeou
     if (await field(page, 'provider') !== 'elevenlabs') await selectByLetter(page, 'provider', 'e');
     await until(async () => await field(page, 'voice') === 'bryn01', 'saved provider-specific voice');
     await configure({ confirmAbove: 1 });
+    await click(page, 'form button');
     await addAnswer(page, 'paid-fetch-error', 'Cloud recovery requires an explicit retry.');
     await finishAutoTurn(page, 'paid-fetch-error');
     await expectText(page, 'error', /exceeds your confirmation threshold/);
     assert.equal(premiumRequests.filter(request => request.text.startsWith('Cloud recovery')).length, 0);
     await control(page, 'approve');
     await expectText(page, 'error', /restricted this selection on your plan/);
-    await expectText(page, 'diagnostics-output', /ElevenLabs synthesis: HTTP 402 · paid_plan_required · Free users cannot use library voices via the API\. \[redacted\]/);
+    await expectText(page, 'diagnostics-output', /ElevenLabs synthesis: HTTP 402 · paid_plan_required/);
     await control(page, 'checkService');
     await expectText(page, 'diagnostics-output', /Service: Local service connected[\s\S]*ElevenLabs synthesis: HTTP 402/);
     await delay(400);
@@ -1876,6 +1903,20 @@ test('Manifest V3 extension with simulated ChatGPT in headless Chrome', { timeou
     await webText(web, 'status', /Allow ElevenLabs/);
     assert.equal(premiumRequests.length, before);
     assert.ok(await webProperty(web, "!root.querySelector('#allowCloud').hidden && root.querySelector('#toggle').disabled"));
+    await web.evaluate(`document.querySelector('${webHost}').shadowRoot.querySelector('#allowCloud').click();
+      window.postMessage({target:'worker', type:'open', source:'web', allowCloud:true, text:'Synthetic request'}, '*');`);
+    const idForFixture = await activeId();
+    const invalidRequests = await worker.evaluate(`chrome.scripting.executeScript({
+      target:{tabId:${idForFixture}}, func: async () => {
+        const invalid = await chrome.runtime.sendMessage({target:'worker',type:123,source:'web'}).catch(() => undefined);
+        const seek = await chrome.runtime.sendMessage({target:'worker',type:'control',source:'web',
+          session:crypto.randomUUID(),action:'seek',value:{index:-1,offset:2}});
+        return {invalid:invalid ?? null,seek:seek?.error};
+      }
+    }).then(result => result[0].result)`);
+    assert.deepEqual(invalidRequests, { invalid: null, seek: 'Invalid playback timeline position.' });
+    await webText(web, 'status', /Allow ElevenLabs/);
+    assert.equal(premiumRequests.length, before, 'synthetic events and malformed messages cannot grant consent');
     await webControl(web, 'close');
     await worker.evaluate(`chrome.storage.local.set({provider:'macos-say-wav-v1'})`);
     const restricted = await chrome.extensionPage('chrome://version', { toolbar: true });

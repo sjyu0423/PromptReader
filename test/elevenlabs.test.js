@@ -38,7 +38,7 @@ async function setup(t, handler) {
       return new Response(pcm, { headers: { 'Content-Type': 'audio/pcm', 'character-cost': '4' } });
     },
   });
-  const speech = new SpeechService(mac, { directory, eleven });
+  const speech = new SpeechService(mac, { directory, eleven, elevenEnabled: true });
   function synthesize(input, signal = new AbortController().signal) {
     return speech.synthesize(input, signal, mac.listVoices);
   }
@@ -106,7 +106,7 @@ test('single flight, durable cache and receipts isolate provider, model, voice a
   assert.equal(sent.voice_settings.speed, 1);
   assert.equal((await synthesize(paid(undefined, { rate: 1.5 }))).cache, 'hit');
   assert.equal((await synthesize(paid(undefined, { rate: 3 }))).cache, 'hit');
-  const reopened = new SpeechService(mac, { directory, eleven });
+  const reopened = new SpeechService(mac, { directory, eleven, elevenEnabled: true });
   assert.equal((await reopened.synthesize(paid(), new AbortController().signal, mac.listVoices)).cache, 'hit');
   assert.equal((await reopened.status(session)).monthly.reportedCredits, 4);
   assert.equal((await reopened.status(session)).session.characters, sent.text.length);
@@ -134,7 +134,7 @@ test('confirmed and monthly/session limits are enforced before dispatch; cache h
   await synthesize(paid(undefined, { approved: true }));
   await speech.configure({ monthlyCredits: 0, sessionCredits: 0 });
   assert.equal((await synthesize(paid())).cache, 'hit');
-  await assert.rejects(synthesize(paid('Another small message.', { approved: true })), error => error.status === 402);
+  await assert.rejects(synthesize(paid('Another small message.', { approved: true, monthlyCredits: 1000000, sessionCredits: 1000000 })), error => error.status === 402);
   assert.equal(requested.length, 1);
 });
 
@@ -194,7 +194,7 @@ test('HTTP endpoints enforce the pinned origin and redact arbitrary upstream sec
   const error = await response.json();
   assert.match(error.error, /rejected the key/);
   assert.deepEqual(error.providerError, {
-    status: 401, operation: 'Synthesis', code: 'invalid_api_key', message: 'Invalid credential: [redacted] [redacted]',
+    status: 401, operation: 'Synthesis', code: 'invalid_api_key',
   });
   assert.doesNotMatch(JSON.stringify(error), /mock-key|another-secret|debug|\u202e/);
   assert.equal((await (await post('status', { session })).json()).monthly.credits, 0);
@@ -227,7 +227,7 @@ test('ElevenLabs classifies rejections from provider details and keeps the origi
       assert.equal(error.providerError.status, status);
       assert.equal(error.providerError.code, detail?.code ?? detail?.status);
       assert.equal(error.providerError.type, detail?.type);
-      assert.equal(error.providerError.message, Array.isArray(detail) ? detail[0].msg : detail?.message);
+      assert.equal(error.providerError.message, undefined);
       return true;
     });
     assert.equal(requested.length, 1);
@@ -235,23 +235,21 @@ test('ElevenLabs classifies rejections from provider details and keeps the origi
   }
 });
 
-test('provider code stays intact with a string detail and submitted text is redacted from the message', async t => {
+test('provider code stays intact while free-form diagnostics do not echo submitted text', async t => {
   const { synthesize } = await setup(t, () => Response.json({
     code: 'paid_plan_required', detail: 'Voice unavailable for input paid_plan_required.',
   }, { status: 402 }));
   await assert.rejects(synthesize(paid('paid_plan_required')), { providerError: {
     status: 402, operation: 'Synthesis', code: 'paid_plan_required', type: undefined,
-    message: 'Voice unavailable for input [redacted].',
   } });
 });
 
-test('an ElevenLabs voice discovery denial retains its operation and sanitized message', async t => {
+test('an ElevenLabs voice discovery denial retains its operation and allowed code', async t => {
   const { eleven } = await setup(t, () => Response.json({
     error: { type: 'authorization_error', code: 'missing_permissions', message: `Missing voices_read for ${fakeKey}` },
   }, { status: 403 }));
   await assert.rejects(eleven.listVoices(), { providerError: {
     status: 403, operation: 'Voice discovery', type: 'authorization_error', code: 'missing_permissions',
-    message: 'Missing voices_read for [redacted]',
   } });
 });
 
@@ -275,4 +273,13 @@ test('the cache evicts the least recently used audio and stays within its config
   assert.ok(await cache.get(first, settings));
   assert.ok(await cache.get(third, settings));
   assert.ok((await cache.stats()).bytes <= 1024 * 1024);
+});
+
+test('an immediate second paid request is blocked after an ambiguous outcome', async t => {
+  const { synthesize, speech, requested } = await setup(t, () => new Response(null, { status: 503 }));
+  await assert.rejects(synthesize(paid()), { uncertain: true });
+  const reserved = (await speech.status(session)).monthly.credits;
+  await assert.rejects(synthesize(paid()), { status: 409 });
+  assert.equal(requested.length, 1);
+  assert.equal((await speech.status(session)).monthly.credits, reserved);
 });

@@ -1,6 +1,7 @@
 import { BROWSER, ELEVEN, KOKORO, MACOS } from '../public/core/voices.js';
 
 import { retryConnection } from './recovery.js';
+import { authenticateService, PairingError, PAIRING_REQUIRED, pairedRequest, savedPairingKey } from './pairing.js';
 
 const SERVICE = 'http://127.0.0.1:4173';
 export const START_SERVICE = 'From your PromptReader source folder, run npm run service -- start.';
@@ -28,19 +29,20 @@ export class VoiceConnectionError extends Error {
   }
 }
 
+const origin = () => 'chrome-extension://' + chrome.runtime.id;
+export async function testLocalPairing(key) {
+  await authenticateService(SERVICE, origin(), key, AbortSignal.timeout(5000));
+}
+
 async function request(path, signal, payload) {
+  const key = await savedPairingKey();
+  if (!key) throw new VoiceConnectionError(PAIRING_REQUIRED, { kind: 'incompatible' });
   let response;
   try {
-    response = await fetch(`${SERVICE}/api/extension/${path}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload ?? {}),
-      credentials: 'omit',
-      redirect: 'error',
-      signal,
-    });
+    response = await pairedRequest(SERVICE, origin(), key, path, payload, signal);
   } catch (error) {
     if (signal.aborted && signal.reason?.name === 'AbortError') throw error;
+    if (error instanceof PairingError) throw new VoiceConnectionError(error.message, { kind: 'incompatible' });
     const billing = path === 'speech/audio' && payload?.provider === ELEVEN
       ? ' If the request reached ElevenLabs, billing may be unknown. Check usage before retrying.' : '';
     throw new VoiceConnectionError(`Cannot reach the local voice service. ${START_SERVICE}${billing}`, { cause: error });

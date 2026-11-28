@@ -8,7 +8,7 @@ Listen faster. Think faster.
 
 PromptReader reads webpages, ChatGPT answers, and YouTube transcripts aloud. It also speeds up the original YouTube video. Start at 2×, jump to 4× with Brain Rot Mode, or slow a sentence or paragraph to 1.5× for a quick replay.
 
-**v1.2.2 · macOS on Apple Silicon · Chrome · Free local speech**
+**v1.2.3 security release · macOS on Apple Silicon · Chrome · Free local speech**
 
 [Quick start](#quick-start) · [Voice providers](#voice-providers) · [Shortcuts](#shortcuts) · [Privacy](PRIVACY.md) · [User guide](docs/USER_GUIDE.md)
 
@@ -35,6 +35,10 @@ The screenshots and animations use synthetic conversations and video captions. T
 - **Slow replay and interactive seeking.** Replay a sentence or paragraph at 1.5×. Drag or use the keyboard to seek. Cached audio is available for quick replays.
 - **Local voices and a compact player.** Start with Chrome’s installed Browser TTS voices or add the optional speech service for macOS and Kokoro voices. Keep the controls handy in dark or light mode.
 
+## Security update
+
+Upgrade from 1.2.2 to 1.2.3. Browser TTS continues to work without setup. Optional macOS, Kokoro, and ElevenLabs speech now require a local pairing code before the extension sends reading text to the service. Upgrade the extension and service together. [Upgrade instructions](UPGRADE_1.2.3.md) · [Security advisory](SECURITY_ADVISORY_1.2.3.md)
+
 ## Quick start
 
 **Verified platform:** macOS on Apple Silicon with desktop Chrome. The extension targets Chrome 123 or newer. Browser TTS starts without Terminal, Node.js, Python, or credentials. Voice availability depends on Chrome and the OS.
@@ -43,7 +47,9 @@ The screenshots and animations use synthetic conversations and video captions. T
 2. In Chrome open `chrome://extensions`, enable **Developer mode**, and select **Load unpacked**. Pick the source folder containing `manifest.json`. Pin PromptReader if you want the toolbar button.
 3. Use the welcome page to try a voice and set your starting speed, or skip it. On an ordinary website, open the toolbar and choose **Read selected text**, **Read main article**, or **Read visible page**. In ChatGPT click a response speaker. YouTube opens in **Original Video**. Choose **Transcript Reader** to listen to timed captions.
 
-For optional macOS voices and the local web app, install Node.js 22 or later and run `./install.sh --start` from the source folder. For Kokoro on Apple Silicon with macOS 14 or later, use `./install.sh --kokoro --start`. [Installation and service guide](docs/USER_GUIDE.md#service-management)
+For optional macOS voices and the local web app, install a patched Node.js 22 or newer and run `./install.sh --start` from the source folder. For Kokoro on Apple Silicon with macOS 14 or later, use `./install.sh --kokoro --start`. [Installation and service guide](docs/USER_GUIDE.md#service-management)
+
+To connect the extension to the updated service, run `npm run service -- pair` in Terminal. Enter the code in **Settings → Local service pairing**. Upgrade the extension and local service together. Rerun the installer before restarting the service after a source update. Browser TTS works without pairing. [Upgrade guide](UPGRADE_1.2.3.md)
 
 ## Voice providers
 
@@ -71,7 +77,7 @@ Customize playback shortcuts in **Settings → Keyboard shortcuts**. In `chrome:
 
 ## Privacy
 
-PromptReader adds **no telemetry**. Ordinary websites are accessed only after you activate the extension on the current tab. Extracted text stays in the active reading session. Local voices synthesize on your Mac. The speech service is bound to loopback and checks the Chrome extension origin. Local native applications can construct their own HTTP headers. Cached audio from service-backed voices can contain sensitive text and can be cleared or disabled in Settings. Browser TTS uses only local voices by default. Network browser voices require explicit consent and manual playback. Experimental ElevenLabs sends speech text only when selected. Webpage reading also requires approval on the current page. [Security and data handling](SECURITY.md)
+PromptReader adds **no telemetry**. Ordinary websites are accessed only after you activate the extension on the current tab. Extracted text stays in the active reading session. Local voices synthesize on your Mac. The speech service binds to loopback, checks the extension origin, and authenticates and encrypts extension requests and responses with a local installation key. Cached audio from service-backed voices can contain sensitive text and can be cleared or disabled in Settings. Browser TTS uses only local voices by default. Network browser voices require explicit consent and manual playback. Experimental ElevenLabs sends speech text only when selected. Webpage reading also requires approval on the current page. [Security and data handling](SECURITY.md) · [Security audit](SECURITY_AUDIT.md)
 
 ## Troubleshooting and limitations
 

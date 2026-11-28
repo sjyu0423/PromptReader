@@ -3,7 +3,7 @@
   "name": "PromptReader — AI & Web Text to Speech",
   "short_name": "PromptReader",
   "description": "Read webpages, ChatGPT responses and YouTube transcripts aloud or control original YouTube playback.",
-  "version": "1.2.2",
+  "version": "1.2.3",
   "icons": {
     "16": "public/brand/icon-16.png",
     "32": "public/brand/icon-32.png",

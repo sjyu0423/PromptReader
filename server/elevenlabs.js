@@ -1,10 +1,23 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import { decodeJson, readBounded } from '../public/core/paired-channel.js';
 import { MODELS } from '../public/core/voices.js';
 
 const exec = promisify(execFile);
 const BASE_URL = 'https://api.elevenlabs.io';
 const MAX_AUDIO = 5 * 1024 * 1024;
+const PUBLIC_ERROR_CODES = new Set([
+  'invalid_request', 'internal_error', 'voice_not_found', 'model_not_found', 'validation_error',
+  'rate_limit_error', 'rate_limit_exceeded', 'concurrent_limit_exceeded', 'too_many_concurrent_requests', 'system_busy',
+  'unusual_activity', 'unusual_activity_detected', 'detected_unusual_activity', 'free_tier_disabled',
+  'paid_plan_required', 'subscription_required', 'feature_not_available', 'payment_required',
+  'quota_exceeded', 'insufficient_credits', 'credit_limit_exceeded', 'invalid_api_key', 'missing_api_key',
+  'authentication_error', 'invalid_credentials', 'missing_permissions', 'insufficient_permissions', 'permission_denied',
+  'voice_access_denied', 'model_access_denied', 'authorization_error',
+]);
+async function upstreamJson(response, max) {
+  return response.body ? decodeJson(await readBounded(response.body, max)) : undefined;
+}
 const VOICE_CATEGORIES = new Set(['premade', 'cloned', 'generated', 'professional', 'high_quality', 'famous']);
 const PAID_TIERS = new Set(['go', 'starter', 'creator', 'pro', 'scale', 'business', 'enterprise']);
 // ElevenLabs lists these Infinity replacements by ID in “What are Default voices?”.
@@ -70,7 +83,7 @@ function fromResponse(status, data, key, body) {
   const detail = data?.detail ?? data?.error ?? data;
   const identifier = value => {
     const safe = sanitizeDetail(value, key);
-    return /^[a-z][a-z0-9_-]{0,79}$/i.test(safe) ? safe : undefined;
+    return PUBLIC_ERROR_CODES.has(safe) ? safe : undefined;
   };
   const code = identifier(detail?.code ?? data?.code);
   const legacyCode = identifier(detail?.status ?? data?.status);
@@ -81,7 +94,7 @@ function fromResponse(status, data, key, body) {
   const has = (...values) => values.some(value => [code, legacyCode, type].includes(value));
   const providerError = {
     status, operation: body ? 'Synthesis' : 'Voice discovery', code: code ?? legacyCode, type,
-    ...(legacyCode && code && legacyCode !== code && { legacyCode }), message: message || undefined,
+    ...(legacyCode && code && legacyCode !== code && { legacyCode }),
   };
   const reject = (localStatus, summary, uncertain = false) =>
     new SpeechError(localStatus, summary, { uncertain, providerError });
@@ -191,7 +204,7 @@ export class ElevenLabsProvider {
       { uncertain: Boolean(body) });
     }
     if (!response.ok) {
-      const data = await response.json().catch(() => undefined);
+      const data = await upstreamJson(response, 16 * 1024).catch(() => undefined);
       throw fromResponse(response.status, data, key, body);
     }
     return response;
@@ -206,18 +219,18 @@ export class ElevenLabsProvider {
       const query = new URLSearchParams({ page_size: '100', include_total_count: 'false', include_custom_rates: 'false' });
       if (token) query.set('next_page_token', token);
       const response = await this.#request(`/v2/voices?${query}`, key, { signal });
-      const data = await response.json().catch(() => ({}));
+      const data = await upstreamJson(response, 2 * 1024 * 1024).catch(() => ({}));
       if (!Array.isArray(data.voices)) throw new SpeechError(502, 'ElevenLabs returned an invalid voice inventory.');
       for (const voice of data.voices) {
         if (typeof voice?.voice_id !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(voice.voice_id) || typeof voice.name !== 'string') continue;
-        const redact = value => String(value ?? '').replaceAll(key, '[redacted]');
+        const redact = value => sanitizeDetail(value, key);
         if (voice.voice_id.includes(key)) continue;
         voices.set(voice.voice_id, { id: voice.voice_id, name: redact(voice.name).slice(0, 128),
           language: redact(voice.labels?.language).slice(0, 32), description: redact(voice.description).slice(0, 160),
           ...classifyVoice(voice) });
       }
       token = data.has_more ? data.next_page_token : null;
-      if (data.has_more && (!token || seen.has(token))) throw new SpeechError(502, 'ElevenLabs voice pagination did not finish.');
+      if (data.has_more && (typeof token !== 'string' || !token || token.length > 1024 || seen.has(token) || seen.size >= 20)) throw new SpeechError(502, 'ElevenLabs voice pagination did not finish.');
       seen.add(token);
     } while (token);
     return [...voices.values()];

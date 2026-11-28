@@ -242,7 +242,7 @@ var promptReaderPlayer = globalThis.promptReaderPlayer ?? (() => {
         } else if (action === 'favorite') onAction(action, voice.value);
         else if (action === 'saveLimits' || action === 'saveUsage') {
           const cache = action === 'saveLimits';
-          const fields = [...limitInputs].filter(([id]) => (id === 'cacheMiB') === cache);
+          const fields = [...limitInputs].filter(([id]) => id.startsWith('cache') === cache);
           if (fields.every(([, input]) => input.reportValidity())) {
             onAction('service-configure', { ...(cache && { cacheEnabled: cacheEnabled.checked }),
               ...Object.fromEntries(fields.map(([id, input]) => [id, input.valueAsNumber])) });
@@ -495,15 +495,15 @@ var promptReaderPlayer = globalThis.promptReaderPlayer ?? (() => {
     const preloadLabel = label('Prefetch 1 paid sentence', preload);
     const limitsRow = node('div', { class: 'advanced-grid' });
     const limitInputs = new Map();
-    let cacheSize;
+    const cacheFields = node('div', { class: 'advanced-grid' });
     for (const [id, title, min, max] of [
-      ['cacheMiB', 'Cache MiB', 1, 2048], ['monthlyCredits', 'Monthly credits', 0, 1000000],
+      ['cacheMiB', 'Cache MiB', 1, 2048], ['cacheMaxAgeDays', 'Expire after idle days (0 = off)', 0, 365], ['monthlyCredits', 'Monthly credits', 0, 1000000],
       ['sessionCredits', 'Session credits', 0, 1000000], ['confirmAbove', 'Confirm above', 0, 1000000],
     ]) {
       const input = node('input', { id, type: 'number', min, max, step: 1, required: '' });
       limitInputs.set(id, input);
       const control = label(title, input);
-      if (id === 'cacheMiB') cacheSize = control;
+      if (id.startsWith('cache')) cacheFields.append(control);
       else limitsRow.append(control);
     }
     const settingsRow = node('div', { class: 'advanced-grid' });
@@ -534,7 +534,7 @@ var promptReaderPlayer = globalThis.promptReaderPlayer ?? (() => {
     const paidSettings = settingsGroup('paid-settings', 'ElevenLabs usage & API',
       node('p', { class: 'muted' }, 'Store your API key in macOS Keychain as PromptReader ElevenLabs. Enable Text to Speech and Voices Read in ElevenLabs.'),
       settingsRow, preloadLabel, usage, limitsRow, paidActions);
-    const cacheSettings = settingsGroup('cache-settings', 'Audio cache', label('Persistent cache', cacheEnabled), cacheSize, cacheStatus, localActions);
+    const cacheSettings = settingsGroup('cache-settings', 'Audio cache', label('Persistent cache', cacheEnabled), cacheFields, cacheStatus, localActions);
     const diagnosticSettings = settingsGroup('diagnostic-settings', 'Diagnostics', button('showDiagnostics', 'Show diagnostics'));
     settings.append(settingsTitle, voiceSettingsLink,
       settingsGroup('playback-settings', 'Playback preferences', label('Theme', theme),

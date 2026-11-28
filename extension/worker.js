@@ -252,7 +252,8 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
     typeof message.video === 'string' && VIDEO_ID.test(message.video) ? message.video : undefined;
   const chatgpt = isChatGPT(sender.url);
   const web = message.source === 'web';
-  if (message.target !== 'worker' || sender.frameId !== 0 || !Number.isInteger(sender.tab?.id) ||
+  if (message.target !== 'worker' || typeof message.type !== 'string' || message.type.length > 32 ||
+      sender.frameId !== 0 || sender.documentLifecycle !== 'active' || !Number.isInteger(sender.tab?.id) ||
       !(web || youtube || chatgpt)) return;
 
   const run = async () => {

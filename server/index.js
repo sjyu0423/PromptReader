@@ -1,6 +1,7 @@
 import { once } from 'node:events';
 import { mkdtemp, readdir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
+import { createPairing, servicePairingCode } from './pairing.js';
 import { createReaderServer } from './http.js';
 import { SpeechService } from './speech-service.js';
 import { MacOSProvider } from './macos-provider.js';
@@ -29,11 +30,12 @@ async function main() {
   const directory = dataDirectory();
   const idleMs = kokoroIdleSeconds() * 1000;
   await privateDirectory(directory);
+  const pairing = await createPairing(await servicePairingCode(directory));
   const workspace = await speechWorkspace(directory);
   const mac = new MacOSProvider({ workspace });
   const kokoro = new KokoroProvider({ idleMs });
   const speech = new SpeechService(mac, { kokoro, directory, elevenEnabled: process.env.PROMPTREADER_ENABLE_ELEVENLABS === '1' });
-  const server = createReaderServer(mac, speech);
+  const server = createReaderServer(mac, speech, { pairing });
   try {
     server.listen(port, '127.0.0.1');
     await once(server, 'listening');

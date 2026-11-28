@@ -36,7 +36,8 @@ test('the installer works from another directory without starting a job or regis
   const plist = join(directory, 'org.promptreader.speech.plist');
   await exec('/usr/bin/plutil', ['-lint', plist]);
   const content = await readFile(plist, 'utf8');
-  assert.match(content, /Clean checkout &amp; test\/server\/index\.js/);
+  assert.match(content, /installed-service\/[a-f0-9]{64}\/server\/index\.js/);
+  assert.doesNotMatch(content, /Clean checkout/);
   assert.match(content, /PROMPTREADER_KOKORO_IDLE_SECONDS<\/key><string>45</);
   assert.doesNotMatch(content, /PROMPTREADER_ENABLE_ELEVENLABS/);
   assert.equal((await stat(directory)).mode & 0o777, 0o700);
@@ -97,14 +98,27 @@ test('a disposable launchd job starts once, recovers from a crash, releases priv
   timeout: 45000,
 }, async t => {
   const directory = await temporary(t);
+  const checkout = join(directory, 'Disposable project');
+  await mkdir(checkout);
+  await Promise.all(['package.json', 'manifest.json', 'server', 'public'].map(file =>
+    cp(join(project, file), join(checkout, file), { recursive: true })));
   const socket = createServer().listen(0, '127.0.0.1');
   await once(socket, 'listening');
   const { port } = socket.address();
   await new Promise(resolve => socket.close(resolve));
   const label = `org.promptreader.test.${process.pid}`;
-  const manager = createServiceManager({ home: join(directory, 'home'), directory, label, port });
+  // Configure from the development checkout, then repeat from a removable disposable source.
+  const fromDevelopment = createServiceManager({ home: join(directory, 'home'), directory, checkout: project, label, port });
+  const manager = createServiceManager({ home: join(directory, 'home'), directory, checkout, label, port });
   try {
+    await fromDevelopment.install({ idleSeconds: 1, login: true });
+    await fromDevelopment.start();
+    assert.equal((await fromDevelopment.status()).listener, 'ready');
+    await fromDevelopment.stop();
     await manager.install({ idleSeconds: 1 });
+    assert.equal((await manager.status()).login, true);
+    await manager.disableLogin();
+    await rm(checkout, { recursive: true });
     await manager.start();
     const first = await manager.status();
     assert.equal(first.listener, 'ready');

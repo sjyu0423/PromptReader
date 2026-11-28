@@ -12,11 +12,12 @@ const validSession = value => typeof value === 'string' && /^[a-f0-9-]{36}$/i.te
 export class SpeechService {
   #ledgerLock = serial();
   #pending = new Map();
+  #uncertain = new Map();
   #running = new Map();
   #date;
   #voiceList;
 
-  constructor(mac, { directory, eleven = new ElevenLabsProvider(), elevenEnabled = true, kokoro, date = () => new Date() }) {
+  constructor(mac, { directory, eleven = new ElevenLabsProvider(), elevenEnabled = false, kokoro, date = () => new Date() }) {
     this.mac = mac;
     this.eleven = eleven;
     this.elevenEnabled = elevenEnabled;
@@ -70,7 +71,8 @@ export class SpeechService {
 
   status(session) {
     return this.#ledgerLock(async () => {
-      const [limits, usage, cache] = await Promise.all([this.#limits(), this.#usage(), this.cache.stats()]);
+      const limits = await this.#limits();
+      const [usage, cache] = await Promise.all([this.#usage(), this.cache.stats(limits)]);
       return { limits, cache, month: usage.month, monthly: usage.monthly,
         session: validSession(session) ? usage.sessions[session] ?? blankUsage() : blankUsage() };
     });
@@ -95,8 +97,8 @@ export class SpeechService {
     return { characters, estimatedCredits: characters, confirmationRequired: characters > limits.confirmAbove };
   }
 
-  #key({ provider, voice, model, settings, text }) {
-    return audioKey([3, provider, model, voice, settings, text]);
+  #key({ provider, voice, model, settings, text }, scope) {
+    return audioKey([scope === 'standalone' ? 'standalone-v1' : 3, provider, model, voice, settings, text]);
   }
 
   #parse(input) {
@@ -117,8 +119,8 @@ export class SpeechService {
       text: spoken, session: input.session, approved: input.approved === true };
   }
 
-  async invalidate(input) {
-    await this.cache.delete(this.#key(this.#parse(input)));
+  async invalidate(input, scope) {
+    await this.cache.delete(this.#key(this.#parse(input), scope));
   }
 
   // Reserve the conservative estimate on disk before dispatch. A crash or ambiguous upstream
@@ -185,14 +187,22 @@ export class SpeechService {
         if (!this.kokoro) throw new SpeechError(503, 'Kokoro is unavailable. Restart the updated local service.');
         wav = await this.kokoro.synthesize({ ...request, signal });
       } else {
+        const now = Date.now();
+        for (const [id, expires] of this.#uncertain) if (expires <= now) this.#uncertain.delete(id);
+        if (this.#uncertain.has(key) || this.#uncertain.size >= 4096) {
+          throw new SpeechError(409, 'Billing for this request may still be unresolved. Check usage before requesting it again.');
+        }
         const finish = await this.#reserve(request, signal);
         let result;
         try {
           result = await this.eleven.synthesize({ ...request, signal });
         } catch (error) {
-          await finish({ credits: error.credits, rejected: !error.uncertain });
+          const rejected = error instanceof SpeechError && !error.uncertain;
+          if (!rejected) this.#uncertain.set(key, Date.now() + 120_000);
+          await finish({ credits: error.credits, rejected });
           throw error;
         }
+        if (signal.aborted) this.#uncertain.set(key, Date.now() + 120_000);
         await finish({ credits: result.credits });
         wav = result.wav;
       }
@@ -205,12 +215,12 @@ export class SpeechService {
     }
   }
 
-  async synthesize(input, signal, getMacVoices) {
+  async synthesize(input, signal, getMacVoices, scope) {
     const request = this.#parse(input);
     signal.throwIfAborted();
-    const key = this.#key(request);
+    const key = this.#key(request, scope);
     let pending = this.#pending.get(key);
-    if (!pending || pending.controller.signal.aborted) {
+    if (!pending || request.provider !== ELEVEN && pending.controller.signal.aborted) {
       const controller = new AbortController();
       const entry = { controller, clients: 0 };
       const result = this.#limits().then(limits => this.#generate(request, key, limits, controller.signal, getMacVoices))

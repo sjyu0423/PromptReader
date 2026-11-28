@@ -50,7 +50,8 @@ async function fixture(t, mode = 'ready', options = {}) {
         writeFileSync(model + '.crash', '+');
         process.exit(11);
       }
-      if (text === 'Bad wave.') reply({ id, wav: 'bm90IGF1ZGlv' });
+      if (text === 'Large frame.') process.stdout.write('x'.repeat(8 * 1024 * 1024));
+      else if (text === 'Bad wave.') reply({ id, wav: 'bm90IGF1ZGlv' });
       else reply({ id, wav: ${JSON.stringify(wav.toString('base64'))} });
     }
   `);
@@ -89,6 +90,12 @@ test('Kokoro lists supported voices, reuses one worker and retries the same segm
   assert.equal((await kokoro.status()).state, 'error');
   assert.ok(wavDuration(await speak('Crash.')));
   assert.equal(await readFile(`${kokoro.paths.model}.starts`, 'utf8'), '++');
+});
+
+test('Kokoro stops an oversized worker frame before waiting for a newline', async t => {
+  const { kokoro } = await fixture(t);
+  await assert.rejects(kokoro.synthesize({ text: 'Large frame.', voice: 'af_heart', signal: signal() }), /oversized response/);
+  assert.ok(wavDuration(await kokoro.synthesize({ text: 'Try again.', voice: 'af_heart', signal: signal() })));
 });
 
 test('Kokoro reports dependency and model initialization errors without affecting macOS', async t => {
@@ -143,7 +150,7 @@ test('local requests use a persistent Kokoro cache with no cloud access or usage
   assert.deepEqual(Buffer.from(await first.arrayBuffer()), wav);
   kokoro.close();
   const reopened = new SpeechService(mac, args);
-  const cached = await reopened.synthesize({ ...input, rate: 4 }, signal(), mac.listVoices);
+  const cached = await reopened.synthesize({ ...input, rate: 4 }, signal(), mac.listVoices, 'standalone');
   assert.equal(cached.cache, 'hit');
   assert.deepEqual(cached.wav, wav);
   assert.equal((await kokoro.status()).state, 'installed');
@@ -173,4 +180,15 @@ test('installed Kokoro synthesizes non-silent 24 kHz WAVs in every supported lan
     assert.ok(wavDuration(result) > 0.5);
     assert.ok(result.subarray(44).some(byte => byte !== 0));
   }
+});
+
+test('standalone Kokoro requests do not share protected extension cache entries', async t => {
+  const { kokoro, directory } = await fixture(t);
+  const mac = { listVoices: async () => [] };
+  const speech = new SpeechService(mac, { directory: join(directory, 'speech'), kokoro });
+  const input = { provider: KOKORO, voice: 'af_heart', text: 'A synthetic example.' };
+  assert.equal((await speech.synthesize(input, signal(), mac.listVoices)).cache, 'miss');
+  assert.equal((await speech.synthesize(input, signal(), mac.listVoices, 'standalone')).cache, 'miss');
+  await speech.invalidate(input, 'standalone');
+  assert.equal((await speech.synthesize(input, signal(), mac.listVoices)).cache, 'hit');
 });

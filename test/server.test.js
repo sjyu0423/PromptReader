@@ -107,7 +107,7 @@ test('serves the local UI, validates synthesis requests and reports provider fai
   assert.deepEqual(await (await fetch(`${origin}/api/voices`)).json(), exampleVoices);
   assert.equal((await speak('Hello.', 'missing')).status, 400);
   assert.equal((await speak('Hello.', undefined, { Origin: 'https://example.com' })).status, 403);
-  assert.equal((await speak('x'.repeat(33 * 1024))).status, 400);
+  assert.equal((await speak('x'.repeat(33 * 1024))).status, 413);
   assert.equal((await speak('Hello.', undefined, { 'Content-Type': 'text/plain' })).status, 415);
   const response = await speak('Hello.');
   assert.equal(response.status, 200);

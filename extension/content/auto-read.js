@@ -34,12 +34,13 @@ class PromptReaderAutoRead {
     const record = this.#record(response);
     record.pending = false;
     record.regenerated = false;
+    record.userSubmitted = false;
     record.readyAt = undefined;
     record.completed = response.signature;
     record.completedId = response.identity;
   }
 
-  scan(responses, enabled, now, dispatch = true) {
+  scan(responses, enabled, now, dispatch = true, requireSubmission = false) {
     const latest = responses.at(-1);
     if (this.#submission?.expires < now) this.#submission = undefined;
     let ready;
@@ -53,19 +54,20 @@ class PromptReaderAutoRead {
       if (submitted && response.status !== 'unconfirmed') {
         record.pending = true;
         record.regenerated = submission.regenerate;
+        record.userSubmitted = true;
         this.#submission = undefined;
       }
 
       if (response.status !== 'complete') {
         // A composer-wide Stop button can be present while the previous answer is still the last
         // mounted turn. Arm an existing answer only from its own streaming signal or submission.
-        if (response.turnStreaming) record.pending = true;
+        if (response.turnStreaming && !requireSubmission) record.pending = true;
         record.readyAt = undefined;
         continue;
       }
 
       const changed = record.completed !== response.signature || record.completedId !== response.identity;
-      if (enabled && record.pending && (changed || record.regenerated)) {
+      if (enabled && record.pending && (!requireSubmission || record.userSubmitted) && (changed || record.regenerated)) {
         if (record.readySignature !== response.signature || record.readyAt === undefined) {
           record.readySignature = response.signature;
           record.readyAt = now + 300;

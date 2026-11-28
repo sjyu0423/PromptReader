@@ -1,3 +1,5 @@
+import { testLocalPairing } from './extension-provider.js';
+import { forgetPairing, pairingKey, savedPairingKey, storePairingKey } from './pairing.js';
 import { DEFAULT_SHORTCUTS, SHORTCUT_KEYS, SHORTCUT_LABELS, getSettings } from './settings.js';
 
 const form = document.querySelector('#shortcuts');
@@ -70,5 +72,38 @@ youtubeForm.addEventListener('change', async () => {
     youtubeStatus.textContent = 'YouTube preferences saved.';
   } catch (error) {
     youtubeStatus.textContent = error.message;
+  }
+});
+
+const pairingForm = document.querySelector('#service-pairing');
+const pairingStatus = document.querySelector('#pairing-status');
+savedPairingKey().then(key => { pairingStatus.textContent = key ? 'Pairing saved.' : 'Service not paired.'; })
+  .catch(() => { pairingStatus.textContent = 'Pairing storage is unavailable.'; });
+let pairingBusy = false;
+pairingForm.addEventListener('submit', async event => {
+  event.preventDefault();
+  if (!event.isTrusted || pairingBusy) return;
+  pairingBusy = true;
+  const code = pairingForm.elements.code;
+  try {
+    const key = await pairingKey(code.value.trim());
+    code.value = '';
+    await testLocalPairing(key);
+    await storePairingKey(key);
+    pairingStatus.textContent = 'Local service authenticated and paired.';
+  } catch {
+    pairingStatus.textContent = 'Pairing failed. Start the updated service and check the pairing code.';
+  } finally {
+    code.value = '';
+    pairingBusy = false;
+  }
+});
+document.querySelector('#forget-service').addEventListener('click', async event => {
+  if (!event.isTrusted || pairingBusy) return;
+  try {
+    await forgetPairing();
+    pairingStatus.textContent = 'Pairing forgotten.';
+  } catch {
+    pairingStatus.textContent = 'Pairing storage is unavailable.';
   }
 });

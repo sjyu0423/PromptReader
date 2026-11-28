@@ -20,6 +20,13 @@
       <button>Save shortcuts</button> <button id="reset" type="button">Restore defaults</button>
     </form>
     <p role="status" id="status"></p>
+    <h2>Local service pairing</h2>
+    <p>Start the updated service and run <code>npm run service -- pair</code> in Terminal. Enter its pairing code here. Browser voices work without pairing.</p>
+    <form id="service-pairing" autocomplete="off">
+      <label>Pairing code <input name="code" type="password" required spellcheck="false" maxlength="43"></label>
+      <button>Pair service</button> <button id="forget-service" type="button">Forget pairing</button>
+    </form>
+    <p role="status" id="pairing-status"></p>
     <h2>YouTube</h2>
     <form id="youtube-preferences" aria-label="YouTube preferences">
       <label>Automatically open PromptReader on YouTube <input name="autoOpen" type="checkbox"></label>

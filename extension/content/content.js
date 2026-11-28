@@ -328,7 +328,7 @@
     updateHighlight();
     clearTimeout(completionTimer);
     const { ready, delay } = monitor.scan(responses, visible && autoRead === true,
-      performance.now(), dispatchAutomatic);
+      performance.now(), dispatchAutomatic, providerId === 'elevenlabs');
     if (delay !== undefined) completionTimer = setTimeout(() => scan(true), delay);
     if (ready) {
       const source = extraction.extract(ready);
@@ -637,7 +637,7 @@
     else if (control?.matches(sendSelector) && control.closest(composerSelector)) registerSubmission();
   }, true);
   document.addEventListener('submit', event => {
-    if (event.isTrusted && event.target instanceof HTMLFormElement && event.target.matches(composerSelector)) {
+    if (providerId !== 'elevenlabs' && event.isTrusted && event.target instanceof HTMLFormElement && event.target.matches(composerSelector)) {
       registerSubmission();
     }
   }, true);

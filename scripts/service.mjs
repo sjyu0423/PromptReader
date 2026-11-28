@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process';
-import { chmod, lstat, mkdir, realpath, rm, writeFile } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { lstat, mkdir, open, realpath, rm } from 'node:fs/promises';
 import { connect } from 'node:net';
 import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
@@ -7,6 +8,8 @@ import { setTimeout as wait } from 'node:timers/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { dataDirectory, kokoroIdleSeconds, privateDirectory } from '../server/paths.js';
+import { stageService } from './service-install.mjs';
+import { servicePairingCode } from '../server/pairing.js';
 import { atomicWrite, loadJson } from '../server/speech-storage.js';
 
 const exec = promisify(execFile);
@@ -64,6 +67,7 @@ export function createServiceManager({
   const manualPath = join(directory, `${label}.plist`);
   const loginPath = join(agents, `${label}.plist`);
   const log = join(directory, 'service.log');
+  const installedService = join(directory, 'installed-service');
 
   async function job() {
     try {
@@ -96,10 +100,18 @@ export function createServiceManager({
     const kokoroDirectory = settings.kokoroDirectory ?? previous.kokoroDirectory;
     if (kokoroDirectory && !isAbsolute(kokoroDirectory)) throw new Error('Use an absolute Kokoro directory.');
     const updated = { idleSeconds, kokoroDirectory, elevenLabs: settings.elevenLabs ?? previous.elevenLabs ?? false };
-    const plist = launchAgent({ label, node: await realpath(node), project: await realpath(checkout), directory, log, port,
-      settings: updated });
-    await writeFile(log, '', { flag: 'a', mode: 0o600 });
-    await chmod(log, 0o600);
+    const executable = await realpath(node);
+    const installed = await stageService(checkout, directory);
+    const plist = launchAgent({ label, node: executable, project: installed, directory, log, port, settings: updated });
+    const logFile = await open(log, constants.O_WRONLY | constants.O_CREAT | constants.O_APPEND |
+      constants.O_NOFOLLOW | constants.O_NONBLOCK, 0o600);
+    try {
+      const info = await logFile.stat();
+      if (!info.isFile() || info.uid !== process.getuid() || info.nlink !== 1) throw new Error('The service log must be a private regular file.');
+      if (info.mode & 0o077) await logFile.chmod(0o600);
+    } finally {
+      await logFile.close();
+    }
     await atomicWrite(configPath, JSON.stringify(updated, null, 2) + '\n');
     await atomicWrite(manualPath, plist);
     if (settings.login || await exists(loginPath)) {
@@ -122,7 +134,7 @@ export function createServiceManager({
       if (await health() === 'ready') return;
       await wait(125);
     }
-    throw new Error(`PromptReader did not become ready. Check the service log at ${log}.`);
+    throw new Error(`PromptReader did not become ready. Check the service log at ${log}. If updating an older installation, run ./install.sh from the updated source before restarting.`);
   }
 
   async function stop() {
@@ -143,6 +155,7 @@ export function createServiceManager({
     async uninstall() {
       await stop();
       for (const path of [loginPath, manualPath, configPath, log]) await rm(path, { force: true });
+      await rm(installedService, { recursive: true, force: true });
     },
   };
 }
@@ -162,6 +175,15 @@ async function main([action, ...flags]) {
     console.log('Configured PromptReader. Use start or restart to apply this configuration.');
     return;
   }
+  if (action === 'pair') {
+    if (flags.length > 1 || flags.length && flags[0] !== '--rotate') throw new Error('Use npm run service -- pair [--rotate].');
+    if (!process.stdout.isTTY) throw new Error('Show the pairing code in an interactive Terminal.');
+    const rotate = flags[0] === '--rotate';
+    const code = await servicePairingCode(dataDirectory(), { rotate });
+    if (rotate) console.log('Restart the service and pair the extension again.');
+    console.log(code);
+    return;
+  }
   if (flags.length) throw new Error('Unexpected service option.');
   if (action === 'status') {
     const state = await manager.status();
@@ -173,7 +195,7 @@ async function main([action, ...flags]) {
   const operations = { start: manager.start, stop: manager.stop, restart: manager.restart,
     'enable-login': manager.enableLogin, 'disable-login': manager.disableLogin, uninstall: manager.uninstall };
   if (!Object.hasOwn(operations, action)) {
-    console.log('Usage: npm run service -- install|start|stop|restart|status|enable-login|disable-login|uninstall');
+    console.log('Usage: npm run service -- install|start|stop|restart|status|pair|enable-login|disable-login|uninstall');
     process.exitCode = action ? 1 : 0;
     return;
   }

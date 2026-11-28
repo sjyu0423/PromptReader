@@ -4,13 +4,14 @@ import { createReadStream, createWriteStream } from 'node:fs';
 import { access, lstat, mkdir, realpath, rename, rm, symlink } from 'node:fs/promises';
 import { release } from 'node:os';
 import { join, resolve } from 'node:path';
-import { Readable } from 'node:stream';
+import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
 import { KOKORO_ASSETS, kokoroPaths } from '../server/kokoro-paths.js';
 
 const target = kokoroPaths();
 const base = 'https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.1/';
+const MAX_ASSET_BYTES = 400 * 1024 * 1024;
 const requirements = fileURLToPath(new URL('./kokoro-requirements.txt', import.meta.url));
 
 async function matches(path, digest) {
@@ -26,7 +27,7 @@ async function matches(path, digest) {
 
 async function uv(...args) {
   await new Promise((resolve, reject) => {
-    const child = spawn('uv', args, { stdio: 'inherit' });
+    const child = spawn('uv', ['--no-config', ...args], { stdio: 'inherit' });
     child.once('error', error => reject(error.code === 'ENOENT' ? new Error('Install uv, then rerun Kokoro setup.') : error));
     child.once('exit', code => code === 0 ? resolve() : reject(new Error('uv could not prepare the Kokoro environment.')));
   });
@@ -38,7 +39,15 @@ async function download(asset, path, digest) {
   try {
     const response = await fetch(new URL(asset, base), { signal: AbortSignal.timeout(300000) });
     if (!response.ok || !response.body) throw new Error(`Download failed for ${asset} (HTTP ${response.status}).`);
-    await pipeline(Readable.fromWeb(response.body), createWriteStream(part, { flags: 'wx', mode: 0o600 }));
+    let downloaded = 0;
+    const limit = new Transform({
+      transform(chunk, _encoding, done) {
+        downloaded += chunk.length;
+        if (downloaded > MAX_ASSET_BYTES) done(new Error('Kokoro asset exceeds its download limit.'));
+        else done(null, chunk);
+      },
+    });
+    await pipeline(Readable.fromWeb(response.body), limit, createWriteStream(part, { flags: 'wx', mode: 0o600 }));
     if (!await matches(part, digest)) throw new Error(`Checksum failed for ${asset}.`);
     await rename(part, path);
   } finally {
@@ -70,7 +79,7 @@ async function main([operation, kit, ...rest]) {
     await mkdir(target.directory, { recursive: true, mode: 0o700 });
     for (const [asset, name, digest] of KOKORO_ASSETS) await download(asset, join(target.directory, name), digest);
     await uv('venv', '--python', '3.12', '--allow-existing', join(target.directory, 'venv'));
-    await uv('pip', 'sync', '--python', target.python, '--require-hashes', '--only-binary', ':all:', requirements);
+    await uv('pip', 'sync', '--python', target.python, '--require-hashes', '--only-binary', ':all:', '--default-index', 'https://pypi.org/simple', requirements);
   } else if (operation === '--reuse' && kit && !rest.length) {
     const source = kokoroPaths(await realpath(resolve(kit)));
     await verifyKit(source);

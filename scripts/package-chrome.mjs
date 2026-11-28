@@ -20,7 +20,7 @@ const entries = [
   'LICENSE', 'THIRD_PARTY_NOTICES.md', 'manifest.json',
   ...[
     'auto-read-settings.js', 'browser-speech.js', 'engine.js', 'extension-provider.js', 'offscreen.html',
-    'options.css', 'options.html', 'options.js', 'popup.html', 'popup.js', 'recovery.js', 'settings.js',
+    'pairing.js', 'options.css', 'options.html', 'options.js', 'popup.html', 'popup.js', 'recovery.js', 'settings.js',
     'setup.css', 'welcome.html', 'welcome.js', 'worker.js',
     'content/auto-read.js', 'content/content.js', 'content/extraction.js', 'content/host.css',
     'content/player.js', 'content/shortcuts.js', 'web/access.js', 'web/content.js', 'web/extraction.js',
@@ -28,7 +28,7 @@ const entries = [
   ].map(file => 'extension/' + file),
   ...[16, 32, 48, 128].map(size => `public/brand/icon-${size}.png`),
   ...[
-    'browser-audio.js', 'cache.js', 'generation.js', 'ingestion.js', 'playback.js', 'preferences.js',
+    'browser-audio.js', 'cache.js', 'generation.js', 'ingestion.js', 'paired-channel.js', 'playback.js', 'preferences.js',
     'segmentation.js', 'speech-text.js', 'state.js', 'timeline.js', 'voices.js',
   ].map(file => 'public/core/' + file),
 ].sort();

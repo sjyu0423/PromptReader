@@ -1,6 +1,14 @@
 # PromptReader Chrome Web Store submission guide
 
-This guide prepares PromptReader 1.2.2 for its first Store submission. The draft exists and the approved privacy policy is public. Draft package replacement, submission, fees and release publication require approval. Use the [listing copy](STORE_LISTING.md), [reviewer guide](STORE_REVIEWER_GUIDE.md), [policy](PRIVACY.md), [graphics](docs/store-assets/README.md) and [verification notes](STORE_QA.md).
+Use the 1.2.3 instructions below to replace the 1.2.2 Store package. The original submission guidance follows. The draft exists and the approved privacy policy is public. Draft package replacement, submission, fees and release publication require approval. Use the [listing copy](STORE_LISTING.md), [reviewer guide](STORE_REVIEWER_GUIDE.md), [policy](PRIVACY.md), [graphics](docs/store-assets/README.md) and [verification notes](STORE_QA.md).
+
+
+## Manually submit the 1.2.3 security replacement
+
+1. Download **PromptReader-1.2.3-chrome.zip** and its checksum from the [v1.2.3 GitHub release](https://github.com/sjyu0423/PromptReader/releases/tag/v1.2.3). In the download folder, run `shasum -a 256 -c PromptReader-1.2.3-chrome.zip.sha256`.
+2. Sign in to the [Chrome Web Store Developer Dashboard](https://chrome.google.com/webstore/devconsole) and select the existing PromptReader item `gmdkmpfnmhfdkmmifbenelellpidofop`. Check its current review state. If an active submission locks the package, use the dashboard's review controls to withdraw it before replacing the package. Keep the same item. Under **Package**, choose **Upload New Package** and confirm that the dashboard shows version **1.2.3**.
+3. Under **Privacy practices**, keep the [public privacy policy URL](https://github.com/sjyu0423/PromptReader/blob/main/PRIVACY.md) and check that the declarations match the updated policy. In the reviewer instructions, explain that default Browser TTS and YouTube Original Video work without a backend, credentials or pairing. The optional service authenticates and encrypts extension traffic after local pairing. Include the [reviewer instructions](STORE_REVIEWER_GUIDE.md).
+4. Confirm the existing distribution settings and manually **Submit for Review**. If the dashboard offers deferred publishing, use it if you want to approve the rollout after review. Once the update is available, confirm the signed installation reports the same item ID and version, then test Browser TTS and the paired local providers. [Google's update instructions](https://developer.chrome.com/docs/webstore/update)
 
 ## 1. Publisher account
 
